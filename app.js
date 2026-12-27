@@ -18,7 +18,7 @@ const save = () => { queueSync(); return S.save(state).catch(() => toast('Could 
 // A popover sits above open dialogs, so errors inside them stay visible.
 const toast = t => { const el = $('#toast'); el.textContent = t; if (el.showPopover) { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } clearTimeout(toast.t); toast.t = setTimeout(() => { el.textContent = ''; if (el.hidePopover && el.matches(':popover-open')) el.hidePopover(); }, 4000); };
 const young = p => { const a = E.age(p, today()); return a !== null && a < 16; };
-const sharing = !!L.RELAY; // off until a relay address is set in live.js
+const sharing = !!L.RELAY; // off if no relay address is set in live.js
 const showFertility = p => !young(p) && (p.goal === 'conceive' || p.showFertility);
 
 const FLOW = [['spotting', 'Spotting'], ['light', 'Light'], ['medium', 'Medium'], ['heavy', 'Heavy'], ['bleed', 'Not sure']];

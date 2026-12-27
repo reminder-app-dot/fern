@@ -1,6 +1,6 @@
 // Live partner sharing. Data is encrypted here, on the phone; the relay only ever holds unreadable text.
 import * as S from './store.js';
-export const RELAY = ['localhost', '127.0.0.1'].includes(location.hostname) ? location.origin : null; // set to the relay's address, and add it to connect-src in index.html, to switch sharing on
+export const RELAY = ['localhost', '127.0.0.1'].includes(location.hostname) ? location.origin : 'https://fern-relay-au.netlify.app'; // also listed in connect-src in index.html; null switches sharing off
 const keys = new Map();
 const keyFor = async (code, salt) => { const k = code + S.b64(salt); if (!keys.has(k)) keys.set(k, S.derive(code, salt)); return keys.get(k); };
 const rnd = n => S.b64(crypto.getRandomValues(new Uint8Array(n)));
