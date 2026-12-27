@@ -1,4 +1,4 @@
-// On-device storage and encryption. No network calls anywhere in this app.
+// On-device storage and encryption. Network calls live only in live.js.
 const enc = new TextEncoder(), dec = new TextDecoder();
 const rnd = n => crypto.getRandomValues(new Uint8Array(n));
 export const b64 = u => { let s = ''; for (const b of new Uint8Array(u)) s += String.fromCharCode(b); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };

@@ -1,5 +1,6 @@
 import * as E from './engine.js';
 import * as S from './store.js';
+import * as L from './live.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), sheet = $('#sheet');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -13,10 +14,11 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 let state = null, tab = 'today', month = null, sheetDate = null, unlocked = false, incoming = null, viewing = null, lockedText = null, hiddenAt = 0;
 const P = () => state.profiles.find(p => p.id === state.active) || state.profiles[0];
-const save = () => S.save(state).catch(() => toast('Could not save. Your phone may be out of space.'));
+const save = () => { queueSync(); return S.save(state).catch(() => toast('Could not save. Your phone may be out of space.')); };
 // A popover sits above open dialogs, so errors inside them stay visible.
 const toast = t => { const el = $('#toast'); el.textContent = t; if (el.showPopover) { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } clearTimeout(toast.t); toast.t = setTimeout(() => { el.textContent = ''; if (el.hidePopover && el.matches(':popover-open')) el.hidePopover(); }, 4000); };
 const young = p => { const a = E.age(p, today()); return a !== null && a < 16; };
+const sharing = !!L.RELAY; // off until a relay address is set in live.js
 const showFertility = p => !young(p) && (p.goal === 'conceive' || p.showFertility);
 
 const FLOW = [['spotting', 'Spotting'], ['light', 'Light'], ['medium', 'Medium'], ['heavy', 'Heavy'], ['bleed', 'Not sure']];
@@ -193,15 +195,16 @@ function viewPartner() {
   const p = P(), s = p.share || {}, got = state.received || [];
   const mine = young(p) ? '' : card(`Share from ${esc(p.name)}`, `<p>You choose what goes in. Sex, tests, temperature and private notes are never shared.</p>${SHARE.map(([k, t, d]) => `<label class="tog"><input type="checkbox" data-share="${k}" ${s[k] ? 'checked' : ''}><span>${t}<small>${d}</small></span></label>`).join('')}
   <label class="f">What helps me<small>In your own words, for your partner to see</small><textarea data-prof="helps" rows="3" maxlength="500">${esc(p.helps)}</textarea></label>
-  <button class="btn wide" data-act="preview">Preview what they see</button><button class="btn pri wide" data-act="makelink">Create share link</button>`);
-  return `<h1>Partner view</h1>${mine}${card('Shared with me', `${got.length ? `<ul class="plain">${got.map((g, i) => `<li><div class="top"><button class="link" data-act="viewgot" data-i="${i}">${esc(g.name)}, updated ${fmt(g.made)}</button><button class="btn" data-act="delgot" data-i="${i}" aria-label="Remove ${esc(g.name)}">Remove</button></div></li>`).join('')}</ul>` : '<p>When someone shares their link with you, open it or paste it here.</p>'}<label class="f">Paste a share link<input id="paste" autocomplete="off"></label><button class="btn wide" data-act="paste">Open link</button>`)}`;
+  <button class="btn wide" data-act="preview">Preview what they see</button>
+  ${p.live ? `<div class="live"><p><strong>Sharing is on.</strong> Changes reach your partner automatically.</p><p class="small soft" id="syncline">${syncLine(p)}</p></div><button class="btn pri wide" data-act="showlink">Show link and code</button><button class="btn wide bad" data-act="stopshare">Stop sharing</button>` : '<button class="btn pri wide" data-act="startshare">Start sharing</button><p class="small soft">What you tick is encrypted on this phone, then kept on an online relay that cannot read it. Stop at any time.</p>'}`);
+  return `<h1>Partner view</h1>${mine}${card('Shared with me', `${got.length ? `<ul class="plain">${got.map((g, i) => `<li><div class="top"><button class="link" data-act="viewgot" data-i="${i}">${esc(g.name)}</button><button class="btn" data-act="delgot" data-i="${i}" aria-label="Remove ${esc(g.name)}">Remove</button></div></li>`).join('')}</ul>` : '<p>When someone shares their link with you, open it or paste it here.</p>'}<label class="f">Paste a share link<input id="paste" autocomplete="off"></label><button class="btn wide" data-act="paste">Open link</button>`)}`;
 }
 function partnerHTML(o) {
   const t = E.toN(today()), age = t - E.toN(o.made), who = esc(o.name); let h = `<h1>${who}</h1><p class="soft">Updated ${age <= 0 ? 'today' : plural(age, 'day') + ' ago'}</p>`;
-  if (age > 7) h += `<p class="note">This is over a week old. Ask ${who} for a new link.</p>`;
+  if (age > 7) h += `<p class="note">${who} has not opened Fern for over a week, so this may be out of date.</p>`;
   if (o.due) { const g = 280 - (o.due - t), w = Math.floor(g / 7), v = E.VISITS.find(x => x[1] >= w);
     h += card('Pregnancy', `<p class="big">${w} weeks and ${plural(((g % 7) + 7) % 7, 'day')}</p><p>Due ${fmt(o.due, { day: 'numeric', month: 'long', year: 'numeric' })}</p>${v ? `<p>Coming up, weeks ${v[0]} to ${v[1]}: <strong>${v[2]}</strong></p>` : ''}`) + '<p class="note">If the baby is moving less, or there is bleeding, severe pain or a headache that will not go away, call the midwife, hospital or doctor straight away. Emergency: 000.</p>'; }
-  if (o.phase) h += card('Cycle', o.phase.period && age <= 0 ? '<p class="big">On their period today</p>' : o.next && t > o.next[1] ? '<p>A new cycle may have started. Ask for an update.</p>' : `<p class="big">Cycle day ${t - o.phase.start + 1}</p>`);
+  if (o.phase) h += card('Cycle', o.phase.period && age <= 0 ? '<p class="big">On their period today</p>' : o.next && t > o.next[1] ? '<p>A new cycle may have started. It will show here once it is logged.</p>' : `<p class="big">Cycle day ${t - o.phase.start + 1}</p>`);
   if (o.next) h += card('Next period', t > o.next[1] ? '<p>That date range has passed.</p>' : `<p class="big">${range(...o.next)}</p><p class="small soft">An estimate. Dates can move.</p>`);
   if (o.fertile) { const d = o.fertile.days.find(x => x[0] === t), w = o.fertile.win;
     h += card('Likely fertile days', `${w ? (t > w[1] ? '<p>Probably passed for this cycle.</p>' : `<p class="big">${range(...w)}</p>`) : '<p>Too uncertain to say.</p>'}${d ? `<p>Chance of conceiving from sex today: <strong>${E.band(d[1]).toLowerCase()}, ${pct(d[1])}</strong></p>` : ''}<p class="small"><strong>Not contraception.</strong> Lower does not mean safe.</p>`); }
@@ -220,13 +223,42 @@ function cleanShare(o) {
   return r;
 }
 let linkOut = '';
-async function makeLink() {
-  const p = P(), s = p.share || {}; if (!SHARE.some(([k]) => s[k]) && !p.helps) return toast('Choose at least one thing to share.');
-  const code = S.newCode(), salt = S.newSalt(); linkOut = `${location.origin}${location.pathname}#p=${await S.seal(payload(p), await S.derive(code, salt), salt)}`;
-  dialog('Your share link', `<p><strong>1. Send the link.</strong> The information is encrypted inside it and does not pass through a Fern server.</p><button class="btn pri wide" data-act="sendlink">Send link</button><p><strong>2. Tell them this code</strong> in person or in a different app. Without it the link cannot be read.</p><code class="k">${code}</code>
-  <p class="small soft">The link is a snapshot from today. Make a new one to update it. It cannot be taken back once they have both parts.</p>`);
+function showLink() {
+  const l = P().live; linkOut = L.link(l);
+  dialog('Your partner link', `<p><strong>1. Send the link.</strong></p><button class="btn pri wide" data-act="sendlink">Send link</button><p><strong>2. Tell them this code</strong> in person or in a different app. Without it the link shows nothing.</p><code class="k">${l.code}</code>
+  <p class="small soft">They only do this once. After that their view updates by itself. Anyone with both the link and the code can see what you share, so stop sharing if either gets out.</p>`);
 }
-const incomingHTML = () => `<h1>Someone shared their Fern with you</h1><p>Enter the 12-character code they gave you.</p><form data-form="code"><label class="f">Code<input name="code" autocomplete="off" autocapitalize="characters" required></label><button class="btn pri wide">Open</button></form><button class="btn wide" data-act="cancelin">Not now</button>`;
+const syncLine = p => p.live.err ? 'Waiting for a connection. Will update when you are back online.' : p.live.at ? `Last sent ${new Date(p.live.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : 'Sending now';
+let syncT, syncing = null;
+function queueSync() { clearTimeout(syncT); syncT = setTimeout(sync, 1500); }
+// One sync at a time; a request during a run is followed by another run.
+function sync() { return syncing = (syncing || Promise.resolve()).then(runSync, runSync); }
+async function runSync() {
+  if (!sharing || !state || !unlocked) return; let changed = false;
+  for (const x of [...(state.stops || [])]) try { await L.stop(x); state.stops = state.stops.filter(y => y !== x); changed = true; } catch { /* offline: tried again later */ }
+  for (const p of [...state.profiles]) { const l = p.live; if (!l) continue; const was = l.err;
+    try { if (await L.push(l, cleanShare(payload(p)))) changed = true; l.err = false; } catch { l.err = true; }
+    // Sharing may have been stopped while the send was in flight; make sure the relay copy goes too.
+    if (p.live !== l) { (state.stops ||= []).push({ id: l.id, token: l.token }); changed = true; queueSync(); }
+    if (was !== l.err) changed = true; }
+  if (changed) { await S.save(state).catch(() => {}); const el = $('#syncline'), p = P(); if (el && p?.live) el.textContent = syncLine(p); }
+}
+function endShare(p) { if (!p.live) return; (state.stops ||= []).push({ id: p.live.id, token: p.live.token }); delete p.live; }
+/** Fetch the latest for everyone who shares with this device. */
+let pulling = false;
+async function refresh() {
+  if (!sharing || pulling || !state || !unlocked || !state.received?.length) return; pulling = true;
+  for (const g of [...state.received]) try {
+    const raw = await L.pull(g.live.id, g.live.code), i = state.received.indexOf(g); if (i < 0) continue;
+    if (!raw) { state.received.splice(i, 1); S.save(state).catch(() => {}); toast(`${g.name} has stopped sharing.`); if (viewing?.o === g) { viewing = null; render(); } else if (!sheet.open && (tab === 'partner' || !state.profiles.length)) render(); continue; }
+    const o = { ...cleanShare(raw), live: g.live }; if (JSON.stringify(o) === JSON.stringify(g)) continue;
+    state.received[i] = o; S.save(state).catch(() => {}); if (viewing?.o === g) { viewing.o = o; const y = scrollY; render(); scrollTo(0, y); }
+  } catch { /* offline: keep showing the last copy */ }
+  pulling = false;
+}
+setInterval(() => { if (!document.hidden && viewing && !viewing.preview) refresh(); }, 60000);
+addEventListener('online', () => { sync(); refresh(); });
+const incomingHTML = () => `<h1>Someone shared their Fern with you</h1><p>Enter the 12-character code they gave you. You only need to do this once.</p><form data-form="code"><label class="f">Code<input name="code" autocomplete="off" autocapitalize="characters" required></label><button class="btn pri wide">Open</button></form><button class="btn wide" data-act="cancelin">Not now</button>`;
 
 /* ---------- Settings ---------- */
 function viewSettings() {
@@ -237,17 +269,17 @@ function viewSettings() {
   ${f('contraception', 'Contraception', '', `<select>${opts(CONTRA, p.contraception)}</select>`)}${f('typicalCycle', 'Usual cycle length, days', 'Optional. Your logs take over as they build up', `<input type="number" inputmode="numeric" min="15" max="90" value="${esc(p.typicalCycle)}">`)}
   ${young(p) || p.goal === 'conceive' ? '' : `<label class="tog"><input type="checkbox" data-prof="showFertility" ${p.showFertility ? 'checked' : ''}><span>Show likely fertile days</span></label>`}
   ${young(p) || E.activePregnancy(p) ? '' : '<button class="btn wide" data-act="startpreg">I’m pregnant</button>'}<button class="btn wide" data-act="addprofile">Add a family member</button>${state.profiles.length > 1 ? `<button class="btn wide bad" data-act="delprofile">Delete ${esc(p.name)}’s profile</button>` : ''}<p class="small soft">Anyone who opens Fern on this device can see every profile.</p>`)}
-  ${card('Privacy and backup', `<p>Your data stays on this device. Fern has no accounts, ads or trackers, and the page is blocked from sending data anywhere.</p>
+  ${card('Privacy and backup', `<p>Your data stays on this device. Fern has no accounts, ads or trackers. ${sharing ? 'The one exception is partner sharing: if you turn it on, only what you tick is sent, encrypted so the relay cannot read it.' : 'Nothing you log is sent anywhere.'}</p>
   <button class="btn wide" data-act="${S.isLocked() ? 'unlockoff' : 'lockon'}">${S.isLocked() ? 'Turn off passcode' : 'Set a passcode'}</button><button class="btn wide" data-act="export">Save a backup</button><button class="btn wide" data-act="import">Restore a backup</button><input id="file" type="file" accept=".json,application/json" hidden><button class="btn wide bad" data-act="wipe">Delete everything</button>`)}
   ${card('How Fern works', `<p>Fern estimates when you will ovulate from your cycle history, then narrows it using any signs you log. Chances for each day come from published studies of healthy women, so they are averages, not a personal test result.</p><p><strong>Fern is not a medical device, not contraception and not a substitute for a doctor.</strong></p>
   <details><summary>Sources</summary><ul class="small"><li><a href="https://doi.org/10.1056/NEJM199512073332301" rel="noreferrer">Chance of conception by day, Wilcox 1995</a></li><li><a href="https://doi.org/10.1136/bmj.321.7271.1259" rel="noreferrer">How unpredictable fertile days are, Wilcox 2000</a></li><li><a href="https://doi.org/10.1038/s41746-019-0152-7" rel="noreferrer">612,613 real cycles, Bull 2019</a></li><li><a href="https://doi.org/10.1093/humrep/17.5.1399" rel="noreferrer">Fertility and age, Dunson 2002</a></li><li><a href="https://www.asrm.org/practice-guidance/practice-committee-documents/optimizing-natural-fertility-a-committee-opinion-2021" rel="noreferrer">Trying to conceive, ASRM</a></li><li><a href="https://www.healthdirect.gov.au/menstruation" rel="noreferrer">When to see a doctor, healthdirect</a></li><li><a href="https://www.pregnancybirthbaby.org.au/" rel="noreferrer">Pregnancy, Birth and Baby</a></li></ul></details>`)}`;
 }
-const onboard = extra => `<h1>${extra ? 'Add a family member' : 'Welcome to Fern'}</h1><p class="soft">${extra ? '' : 'Track periods, symptoms, fertility and pregnancy. Everything stays on this device.'}</p>
+const onboard = extra => `<h1>${extra ? 'Add a family member' : 'Welcome to Fern'}</h1><p class="soft">${extra ? '' : `Track periods, symptoms, fertility and pregnancy. Your data stays on this device${sharing ? ' unless you choose to share' : ''}.`}</p>
   <form data-form="new"><label class="f">Name<input name="name" required maxlength="40" autocomplete="off"></label><label class="f">Birth year<small>Optional. Improves the estimates</small><input name="birthYear" type="number" inputmode="numeric" min="1950" max="2020"></label>
   <label class="f">I want to<select name="goal">${opts(GOALS)}</select></label><label class="f">Contraception<select name="contraception">${opts(CONTRA)}</select></label>
   <label class="f">First day of last period<small>Leave blank if you are not sure</small><input name="start" type="date" max="${today()}"></label><label class="f">Last day of that period<small>Optional</small><input name="end" type="date" max="${today()}"></label>
   <label class="f">Usual cycle length, days<small>Optional. From the first day of one period to the next</small><input name="typicalCycle" type="number" inputmode="numeric" min="15" max="90"></label>
-  <button class="btn pri wide">Start</button></form>${extra ? '<button class="btn wide" data-act="tab" data-tab="settings">Cancel</button>' : '<p class="small soft">Fern gives estimates. It is not contraception or medical advice.</p><button class="link" data-act="import">Restore a backup</button><input id="file" type="file" accept=".json,application/json" hidden><br><button class="link" data-act="partneronly">I’m only here to see a partner’s view</button>'}`;
+  <button class="btn pri wide">Start</button></form>${extra ? '<button class="btn wide" data-act="tab" data-tab="settings">Cancel</button>' : '<p class="small soft">Fern gives estimates. It is not contraception or medical advice.</p><button class="link" data-act="import">Restore a backup</button><input id="file" type="file" accept=".json,application/json" hidden>' + (sharing ? '<br><button class="link" data-act="partneronly">I’m only here to see a partner’s view</button>' : '')}`;
 
 function fillPeriod(p, a, b) {
   const s = E.toN(a), e = b ? E.toN(b) : s; if (e < s || e - s > 20 || e > E.toN(today())) return 'Check the dates. The last day must be within 20 days after the first.';
@@ -256,20 +288,20 @@ function fillPeriod(p, a, b) {
 
 /* ---------- Render ---------- */
 const ICON = { today: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', calendar: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/>', insights: '<path d="M5 20V11M12 20V4M19 20v-6"/>', partner: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 20c0-6 10-6 10 0M13 15c3-2 8 0 8 5"/>', settings: '<path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="8.5" cy="17" r="2.3"/>' };
-const VIEWS = { today: viewToday, calendar: viewCalendar, insights: viewInsights, partner: viewPartner, settings: viewSettings };
+const VIEWS = { today: viewToday, calendar: viewCalendar, insights: viewInsights, ...(sharing && { partner: viewPartner }), settings: viewSettings };
 function render(top) {
   const nav = $('#tabs'); nav.hidden = true;
   if (!unlocked) { app.innerHTML = `<h1>Fern is locked</h1><form data-form="unlock"><label class="f">Passcode<input name="pass" type="password" autocomplete="current-password" required></label><button class="btn pri wide">Unlock</button></form><button class="link bad" data-act="wipe">Forgot it? Delete everything and start again</button>`; return; }
   if (incoming) { app.innerHTML = incomingHTML(); return; }
   if (viewing) { app.innerHTML = `<button class="link" data-act="endview">‹ Back</button>${viewing.preview ? '<p class="note">Preview. This is exactly what your partner would see.</p>' : ''}${partnerHTML(viewing.o)}`; scrollTo(0, 0); return; }
-  if (!state.profiles.length && !state.partnerOnly) { app.innerHTML = onboard(false); return; }
-  if (!state.profiles.length) { const got = state.received || []; app.innerHTML = `<h1>Partner view</h1>${got.length ? '' : '<p>Open or paste the link your partner sent you.</p>'}${got.map((g, i) => `<button class="btn wide" data-act="viewgot" data-i="${i}">${esc(g.name)}, updated ${fmt(g.made)}</button>`).join('')}<label class="f">Paste a share link<input id="paste" autocomplete="off"></label><button class="btn pri wide" data-act="paste">Open link</button><button class="link" data-act="partneroff">Set up my own tracking</button>`; return; }
+  if (!state.profiles.length && !(sharing && state.partnerOnly)) { app.innerHTML = onboard(false); return; }
+  if (!state.profiles.length) { const got = state.received || []; app.innerHTML = `<h1>Partner view</h1>${got.length ? '' : '<p>Open or paste the link your partner sent you.</p>'}${got.map((g, i) => `<button class="btn wide" data-act="viewgot" data-i="${i}">${esc(g.name)}</button>`).join('')}<label class="f">Paste a share link<input id="paste" autocomplete="off"></label><button class="btn pri wide" data-act="paste">Open link</button><button class="link" data-act="partneroff">Set up my own tracking</button>`; return; }
   const p = P(); app.innerHTML = (state.profiles.length > 1 && tab !== 'settings' ? `<p class="small soft">${esc(p.name)}’s profile. Change it in Settings.</p>` : '') + VIEWS[tab]();
   nav.hidden = false; nav.innerHTML = Object.keys(VIEWS).map(k => `<button data-act="tab" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
   if (top) scrollTo(0, 0);
 }
-function takeLink(text) { const m = /#p=([\w-]+\.[\w-]+\.[\w-]+)$/.exec(text.trim()); if (!m) return false; incoming = m[1]; viewing = null; if (sheet.open) closeSheet(); render(); return true; }
-function readHash() { const h = location.hash; if (h.startsWith('#p=')) { history.replaceState(null, '', location.pathname); if (!takeLink(h)) toast('That link is incomplete. Ask for it again.'); } }
+function takeLink(text) { const id = L.linkId(text); if (!id) return false; const i = (state.received || []).findIndex(g => g.live.id === id); if (sheet.open) closeSheet(); if (i >= 0) { viewing = { o: state.received[i] }; incoming = null; refresh(); } else { incoming = id; viewing = null; } render(); return true; }
+function readHash() { const h = location.hash; if (sharing && h.startsWith('#s=')) { history.replaceState(null, '', location.pathname); if (!takeLink(h)) toast('That link is incomplete. Ask for it again.'); } }
 
 const pregForm = x => `<form data-form="preg"><label class="f">First day of last period<input name="lmp" type="date" required max="${today()}" value="${esc(x.lmp)}"></label><label class="f">Due date from a scan or doctor<small>Optional. More accurate than your last period</small><input name="due" type="date" value="${esc(x.due)}"></label><button class="btn pri wide">Save</button></form>`;
 const ACT = {
@@ -283,21 +315,26 @@ const ACT = {
   addsym: () => { const v = $('#custom').value.trim(), p = P(); if (!v) return; const hit = [...SYMPTOMS, ...(p.custom || [])].find(x => x.toLowerCase() === v.toLowerCase()) || v; if (!SYMPTOMS.includes(hit) && !p.custom?.includes(hit)) (p.custom ||= []).push(hit); const cur = p.logs[sheetDate]?.symptoms || []; if (!cur.includes(hit)) setLog(sheetDate, 'symptoms', [...cur, hit]); openLog(sheetDate); },
   addperiod: () => dialog('Add a past period', `<form data-form="period"><label class="f">First day<input name="start" type="date" required max="${today()}"></label><label class="f">Last day<small>Leave blank if you are not sure</small><input name="end" type="date" max="${today()}"></label><button class="btn pri wide">Add period</button></form><p class="small soft">Adding your last 3 or more periods makes estimates much better.</p>`),
   startpreg: () => { const c = E.cycles(P()).current; dialog('Pregnancy', pregForm({ lmp: c ? E.toISO(c.start) : '' })); },
-  editpreg: () => dialog('Pregnancy', pregForm(E.activePregnancy(P())) + '<h3>Pregnancy finished</h3><p class="small soft">This returns you to cycle tracking. Your logs are kept. Links you already sent do not change.</p><button class="btn wide" data-act="endpreg" data-why="born">My baby was born</button><button class="btn wide" data-act="endpreg" data-why="ended">The pregnancy ended</button>'),
-  endpreg: b => { const p = P(), x = E.activePregnancy(p); x.ended = today(); x.outcome = b.dataset.why; p.goal = 'track'; if (p.share) p.share.preg = false; if (b.dataset.why === 'born') p.contraception = 'breastfeeding'; save(); closeSheet();
+  editpreg: () => dialog('Pregnancy', pregForm(E.activePregnancy(P())) + `<h3>Pregnancy finished</h3><p class="small soft">This returns you to cycle tracking. Your logs are kept${sharing ? ', and your partner’s view stops showing the pregnancy' : ''}.</p><button class="btn wide" data-act="endpreg" data-why="born">My baby was born</button><button class="btn wide" data-act="endpreg" data-why="ended">The pregnancy ended</button>`),
+  endpreg: b => { const p = P(), x = E.activePregnancy(p); x.ended = today(); x.outcome = b.dataset.why; p.goal = 'track'; if (p.share) p.share.preg = false; sync(); if (b.dataset.why === 'born') p.contraception = 'breastfeeding'; save(); closeSheet();
     if (b.dataset.why === 'ended') dialog('We’re sorry', '<p>Take whatever time you need. Fern has gone back to simple tracking and will not show pregnancy content.</p><p>If you have heavy bleeding, bad pain or a fever, get medical care now. To talk to a nurse, call Pregnancy, Birth and Baby on <a href="tel:1800882436">1800 882 436</a>, 7am to midnight AET.</p>'); else toast('Congratulations. Predictions are paused for now.'); },
-  report, print: () => print(), preview: () => { viewing = { preview: true, o: cleanShare(payload(P())) }; render(); }, makelink: makeLink,
+  report, print: () => print(), preview: () => { viewing = { preview: true, o: cleanShare(payload(P())) }; render(); }, startshare: () => { const p = P(); if (!SHARE.some(([k]) => p.share?.[k]) && !p.helps) return toast('Choose at least one thing to share.'); p.live = L.create(); save(); render(); showLink(); sync(); },
+  showlink: showLink,
+  stopshare: () => { if (confirm('Stop sharing? Your partner’s view will be removed the next time their Fern connects.')) { endShare(P()); save(); render(); sync(); } },
   sendlink: async () => { if (navigator.share) try { return await navigator.share({ title: 'Fern', url: linkOut }); } catch (e) { if (e.name === 'AbortError') return; } try { await navigator.clipboard.writeText(linkOut); toast('Link copied.'); } catch { toast('Could not copy the link.'); } },
   paste: () => { if (!takeLink($('#paste').value)) toast('That does not look like a full Fern link.'); }, cancelin: () => { incoming = null; render(); },
-  viewgot: b => { viewing = { o: state.received[b.dataset.i] }; render(); }, delgot: b => { state.received.splice(b.dataset.i, 1); save(); render(); }, endview: () => { viewing = null; render(); },
+  viewgot: b => { viewing = { o: state.received[b.dataset.i] }; render(); refresh(); }, delgot: b => { state.received.splice(b.dataset.i, 1); save(); render(); }, endview: () => { viewing = null; render(); },
   partneronly: () => { state.partnerOnly = true; save(); render(); }, partneroff: () => { state.partnerOnly = false; save(); render(); },
   addprofile: () => { app.innerHTML = onboard(true); $('#tabs').hidden = true; scrollTo(0, 0); },
-  delprofile: () => { const p = P(); if (confirm(`Delete ${p.name}’s profile and all its logs? This cannot be undone.`)) { state.profiles = state.profiles.filter(x => x !== p); state.active = state.profiles[0].id; save(); render(true); } },
+  delprofile: () => { const p = P(); if (confirm(`Delete ${p.name}’s profile and all its logs? This cannot be undone.`)) { endShare(p); state.profiles = state.profiles.filter(x => x !== p); state.active = state.profiles[0].id; save(); render(true); } },
   lockon: () => dialog('Set a passcode', '<form data-form="lock"><p>This encrypts your data on this device. <strong>If you forget it, nobody can recover the data</strong>, so save a backup too.</p><label class="f">Passcode<small>At least 6 characters. Longer is safer</small><input name="a" type="password" minlength="6" required autocomplete="new-password"></label><label class="f">Repeat passcode<input name="b" type="password" required autocomplete="new-password"></label><button class="btn pri wide">Turn on</button></form>'),
   unlockoff: async () => { if (confirm('Turn off the passcode? Data on this device will no longer be encrypted by Fern.')) { await S.setLock(null); await save(); render(); } },
   export: () => dialog('Save a backup', '<form data-form="backup"><p>The file is encrypted with a password you choose. Keep it somewhere safe, such as your own cloud drive.</p><label class="f">Backup password<small>At least 8 characters. You need it to restore</small><input name="pass" type="password" minlength="8" required autocomplete="new-password"></label><button class="btn pri wide">Create backup file</button></form>'),
   import: () => $('#file').click(),
-  wipe: async () => { if (confirm('Delete all Fern data on this device? This cannot be undone.')) { await S.wipe(); location.reload(); } }
+  wipe: async () => { if (!confirm('Delete all Fern data on this device? This cannot be undone.')) return;
+    if (state) { state.profiles.forEach(endShare); await sync(); if (state.stops?.length && !confirm('Fern is offline, so your partner link could not be removed. Delete anyway? The partner copy would expire after 90 days without updates.')) { await S.save(state); return render(); } }
+    else if (sharing && !confirm('If you were sharing with a partner, that link cannot be removed while Fern is locked. It expires after 90 days without updates. Continue?')) return;
+    await S.wipe(); location.reload(); }
 };
 document.addEventListener('click', async e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) { try { await ACT[b.dataset.act](b); } catch (err) { console.error(err); toast('Something went wrong. Please try again.'); } } else if (e.target === sheet) closeSheet(); });
 // Clean up at once: the browser's own close event arrives late and could wipe a dialog opened straight after.
@@ -308,11 +345,12 @@ sheet.addEventListener('close', () => { if (!sheet.open && sheet.innerHTML) clos
 function cleanState(o) {
   if (!o || o.v !== 1 || !Array.isArray(o.profiles)) throw Error('bad');
   const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : undefined, num = (v, a, b) => +v >= a && +v <= b ? +v : undefined, one = (v, l) => l.includes(v) ? v : undefined, arr = v => Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 60).map(x => x.slice(0, 40)) : undefined, dt = v => typeof v === 'string' && isDate(v) ? v : undefined;
+  const live = x => x && /^[\w-]{22}$/.test(x.id) && /^[\w-]{43}$/.test(x.token) && /^[A-Z0-9-]{14}$/.test(x.code) && /^[\w-]{22}$/.test(x.salt) ? { id: x.id, token: x.token, code: x.code, salt: x.salt } : undefined;
   const pack = x => Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined));
-  const profiles = o.profiles.slice(0, 20).map(p => pack({ id: /^[\w-]{1,40}$/.test(p.id) ? p.id : uid(), name: str(p.name, 40) || 'Me', birthYear: num(p.birthYear, 1950, 2020), goal: one(p.goal, ['track', 'conceive']) || 'track', contraception: one(p.contraception, CONTRA.map(c => c[0])) || 'none', typicalCycle: num(p.typicalCycle, 15, 90), tryingSince: dt(p.tryingSince), showFertility: !!p.showFertility, custom: arr(p.custom), helps: str(p.helps, 500), share: Object.fromEntries(SHARE.map(([k]) => [k, !!p.share?.[k]])),
+  const profiles = o.profiles.slice(0, 20).map(p => pack({ id: /^[\w-]{1,40}$/.test(p.id) ? p.id : uid(), name: str(p.name, 40) || 'Me', birthYear: num(p.birthYear, 1950, 2020), goal: one(p.goal, ['track', 'conceive']) || 'track', contraception: one(p.contraception, CONTRA.map(c => c[0])) || 'none', typicalCycle: num(p.typicalCycle, 15, 90), tryingSince: dt(p.tryingSince), showFertility: !!p.showFertility, custom: arr(p.custom), helps: str(p.helps, 500), live: live(p.live), share: Object.fromEntries(SHARE.map(([k]) => [k, !!p.share?.[k]])),
     pregnancies: (Array.isArray(p.pregnancies) ? p.pregnancies : []).filter(x => dt(x?.lmp)).map(x => pack({ lmp: x.lmp, due: dt(x.due), ended: dt(x.ended), outcome: one(x.outcome, ['born', 'ended']) })),
     logs: Object.fromEntries(Object.entries(p.logs || {}).filter(([d, l]) => isDate(d) && l).map(([d, l]) => [d, pack({ flow: one(l.flow, FLOW.map(f => f[0])), symptoms: arr(l.symptoms), mood: arr(l.mood), factors: arr(l.factors), pain: one(l.pain, [...Array(11).keys()].map(String)), sex: one(l.sex, ['protected', 'unprotected']), lh: one(l.lh, ['negative', 'positive']), mucus: one(l.mucus, ['dry', 'sticky', 'creamy', 'eggwhite']), temp: num(l.temp, 34, 42), ovulation: one(l.ovulation, ['yes']), ptest: one(l.ptest, ['negative', 'positive']), meds: str(l.meds, 200), notes: str(l.notes, 2000), u: num(l.u, 0, 1e14) })])) }));
-  return { v: 1, profiles, active: profiles.some(p => p.id === o.active) ? o.active : profiles[0]?.id, partnerOnly: !!o.partnerOnly, received: (Array.isArray(o.received) ? o.received : []).flatMap(r => { try { return [cleanShare(r)]; } catch { return []; } }) };
+  return { v: 1, profiles, active: profiles.some(p => p.id === o.active) ? o.active : profiles[0]?.id, partnerOnly: !!o.partnerOnly, received: (Array.isArray(o.received) ? o.received : []).flatMap(r => { try { return /^[\w-]{22}$/.test(r.live?.id) && /^[A-Z0-9-]{14}$/.test(r.live?.code) ? [{ ...cleanShare(r), live: { id: r.live.id, code: r.live.code } }] : []; } catch { return []; } }) };
 }
 const FORM = {
   new: d => { const p = { id: uid(), name: d.name.trim() || 'Me', goal: d.goal, contraception: d.contraception, logs: {}, pregnancies: [], share: { next: true, phase: true } }; if (d.birthYear) p.birthYear = +d.birthYear; if (d.typicalCycle) p.typicalCycle = +d.typicalCycle; if (young(p)) p.goal = 'track';
@@ -320,15 +358,17 @@ const FORM = {
     state.profiles.push(p); state.active = p.id; tab = 'today'; save(); navigator.storage?.persist?.(); render(true); },
   period: d => { const bad = fillPeriod(P(), d.start, d.end); if (bad) return toast(bad); save(); closeSheet(); toast('Period added.'); },
   preg: d => { const p = P(); let x = E.activePregnancy(p); if (d.due && Math.abs(E.toN(d.due) - E.toN(d.lmp) - 280) > 45) return toast('Those two dates do not fit together. Please check them.'); if (!x) (p.pregnancies ||= []).push(x = {}); x.lmp = d.lmp; if (d.due) x.due = d.due; else delete x.due; save(); tab = 'today'; closeSheet(); },
-  code: async (d, f) => { const b = f.querySelector('button'); b.textContent = 'Opening'; let o; try { o = cleanShare((await S.open(incoming, S.cleanCode(d.code))).obj); } catch { b.textContent = 'Open'; return toast('That code does not match this link.'); }
-    const r = (state.received || []).filter(x => x.id !== o.id); state.received = [...r, o]; if (!state.profiles.length) state.partnerOnly = true; incoming = null; viewing = { o }; save(); render(); },
-  unlock: async (d, f) => { const b = f.querySelector('button'); b.textContent = 'Unlocking'; try { state = await S.unlock(lockedText, d.pass); unlocked = true; } catch { b.textContent = 'Unlock'; return toast('Wrong passcode.'); } render(); readHash(); }, 
+  code: async (d, f) => { const b = f.querySelector('button'), id = incoming, code = S.cleanCode(d.code); b.textContent = 'Opening'; let o;
+    try { const raw = await L.pull(id, code); if (!raw) { b.textContent = 'Open'; return toast('This link is no longer shared. Ask them for a new one.'); } o = { ...cleanShare(raw), live: { id, code } }; }
+    catch (e) { b.textContent = 'Open'; return toast(e.message === 'code' ? 'That code does not match this link.' : 'Could not connect. Check your internet and try again.'); }
+    state.received = [...(state.received || []).filter(x => x.id !== o.id), o]; if (!state.profiles.length) state.partnerOnly = true; incoming = null; viewing = { o }; save(); render(); },
+  unlock: async (d, f) => { const b = f.querySelector('button'); b.textContent = 'Unlocking'; try { state = await S.unlock(lockedText, d.pass); unlocked = true; } catch { b.textContent = 'Unlock'; return toast('Wrong passcode.'); } render(); readHash(); sync(); refresh(); }, 
   lock: async d => { if (d.a !== d.b) return toast('The passcodes do not match.'); await S.setLock(d.a); await save(); closeSheet(); toast('Passcode is on.'); },
   backup: async d => { const salt = S.newSalt(), txt = JSON.stringify({ fern: 1, enc: await S.seal(state, await S.derive(d.pass, salt), salt) }), file = new File([txt], `fern-backup-${today()}.json`, { type: 'application/json' });
     if (navigator.canShare?.({ files: [file] }) && matchMedia('(pointer:coarse)').matches) try { await navigator.share({ files: [file] }); } catch { return toast('Backup not saved.'); }
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
     state.backedUp = Date.now(); save(); closeSheet(); toast('Backup created.'); },
-  restore: async (d, f) => { let s; try { s = cleanState((await S.open(f.dataset.enc, d.pass)).obj); } catch { return toast('Wrong password, or the file is damaged.'); } if (state.profiles.length && !confirm('Replace everything on this device with the backup?')) return; state = s; state.backedUp = Date.now(); await save(); tab = 'today'; closeSheet(); toast('Backup restored.'); }
+  restore: async (d, f) => { let s; try { s = cleanState((await S.open(f.dataset.enc, d.pass)).obj); } catch { return toast('Wrong password, or the file is damaged.'); } if (state.profiles.length && !confirm('Replace everything on this device with the backup?')) return; const keep = new Set(s.profiles.map(p => p.live?.id)), old = [...(state.stops || []), ...state.profiles.filter(p => p.live && !keep.has(p.live.id)).map(p => ({ id: p.live.id, token: p.live.token }))]; state = s; state.stops = old; state.backedUp = Date.now(); await save(); tab = 'today'; closeSheet(); toast('Backup restored.'); }
 };
 document.addEventListener('submit', async e => { e.preventDefault(); try { await FORM[e.target.dataset.form](Object.fromEntries(new FormData(e.target)), e.target); } catch (err) { console.error(err); toast('Something went wrong. Please try again.'); } });
 document.addEventListener('change', async e => {
@@ -337,18 +377,19 @@ document.addEventListener('change', async e => {
   else if (t.dataset.switch !== undefined) { state.active = t.value; save(); render(); }
   else if (t.dataset.share) { (p.share ||= {})[t.dataset.share] = t.checked; save(); }
   else if (t.dataset.in) { if (t.dataset.in === 'temp' && t.value && !t.checkValidity()) return toast('Enter a temperature between 34 and 42 °C.'); setLog(sheetDate, t.dataset.in, t.dataset.in === 'temp' && t.value ? +t.value : t.value.trim()); }
-  else if (t.dataset.prof) { const k = t.dataset.prof; if (!t.checkValidity()) return toast('Please check that value.'); const v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (t.value ? +t.value : undefined) : t.value; if (k === 'name' && !v.trim()) return; p[k] = v; if (young(p)) { p.goal = 'track'; p.showFertility = false; } save(); if (tab === 'settings') render(); }
+  else if (t.dataset.prof) { const k = t.dataset.prof; if (!t.checkValidity()) return toast('Please check that value.'); const v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (t.value ? +t.value : undefined) : t.value; if (k === 'name' && !v.trim()) return; p[k] = v; if (young(p)) { p.goal = 'track'; p.showFertility = false; endShare(p); } save(); if (tab === 'settings') render(); }
 });
 addEventListener('hashchange', () => { if (unlocked) readHash(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (S.isLocked() && Date.now() - hiddenAt > 60000) return location.reload();
+  sync(); refresh();
   if (unlocked && !sheet.open && !incoming && !viewing && state.profiles.length && !['partner', 'settings'].includes(tab) && !$('form')) render();
 });
 
 (async () => {
   try { const r = await S.load(); if (r?.enc) lockedText = r.enc; else { state = r?.plain || { v: 1, profiles: [], received: [] }; unlocked = true; } }
   catch { app.innerHTML = '<h1>Fern cannot save here</h1><p>Your browser is blocking storage, which can happen in private browsing. Open Fern in a normal window.</p>'; return; }
-  render(); if (unlocked) readHash();
+  render(); if (unlocked) { readHash(); sync(); refresh(); }
   navigator.serviceWorker?.register('sw.js').catch(() => {});
 })();
