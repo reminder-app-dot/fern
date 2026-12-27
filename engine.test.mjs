@@ -73,3 +73,12 @@ test('care content: every pregnancy week 5 to 40 has text, and every check has s
   const { WEEKS, CHECKS, FACTS } = await import('./care.js'); for (let w = 5; w <= 40; w++) assert.equal(WEEKS[w].length, 2);
   for (const c of CHECKS) assert.ok(c.src.length && c.signs.length); for (const f of FACTS) assert.match(f[2], /^https:/);
 });
+
+test('perimenopause stage follows the STRAW+10 bleeding pattern', () => {
+  const at = (lens, after = 10, x = {}) => { const st = every('2024-01-01', lens); return E.menopauseStage({ ...mk(st), ...x }, E.toISO(E.toN(st.at(-1)) + after)); };
+  assert.equal(at([28, 28]), 'few'); assert.equal(at([28, 29, 27, 28]), 'none'); assert.equal(at([28, 36, 28, 28, 37]), 'early'); assert.equal(at([28, 28, 28, 36]), 'none');
+  assert.equal(at([28, 65, 28]), 'late'); assert.equal(at([28, 28, 28], 61), 'late'); assert.equal(at([28, 28, 28], 366), 'post'); assert.equal(at([28, 40, 28], 10, { contraception: 'hormonal' }), null);
+});
+test('bleeding after 12 months without a period prompts a doctor visit in perimenopause', () => {
+  const p = mk(['2025-01-01', '2026-02-01'], { goal: 'peri' }); assert.ok(E.checks(p, '2026-02-05').some(c => c.id === 'post')); assert.ok(!E.checks(mk(['2025-12-01', '2026-01-10'], { goal: 'peri' }), '2026-02-05').some(c => ['vary', 'far', 'none', 'post'].includes(c.id)));
+});

@@ -1,7 +1,9 @@
 import * as E from './engine.js';
 import * as S from './store.js';
 import * as L from './live.js';
-import { WEEKS, FACTS, CHECKS } from './care.js';
+import { WEEKS, FACTS, CHECKS, PERI, STAGES, PERI_SRC, ARTICLES, QUIZ } from './care.js';
+import { art, baby } from './art.js';
+import * as R from './remind.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), sheet = $('#sheet');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -20,20 +22,36 @@ const save = () => { queueSync(); return S.save(state).catch(() => toast('Could 
 const toast = t => { const el = $('#toast'); el.textContent = t; if (el.showPopover) { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } clearTimeout(toast.t); toast.t = setTimeout(() => { el.textContent = ''; if (el.hidePopover && el.matches(':popover-open')) el.hidePopover(); }, 4000); };
 const young = p => { const a = E.age(p, today()); return a !== null && a < 16; };
 const sharing = !!L.RELAY; // off if no relay address is set in live.js
+// Weight tracking can be harmful for some teenagers, so it is for adults only.
+const grown = p => { const a = E.age(p, today()); return a === null || a >= 18; };
 const showFertility = p => !young(p) && (p.goal === 'conceive' || p.showFertility);
 
 const FLOW = [['spotting', 'Spotting'], ['light', 'Light'], ['medium', 'Medium'], ['heavy', 'Heavy'], ['bleed', 'Not sure']];
-const GROUPS = [['Pain', ['Cramps', 'Headache', 'Back pain', 'Pelvic pain', 'Tender breasts', 'Joint pain']], ['Tummy', ['Bloating', 'Nausea', 'Constipation', 'Diarrhoea', 'Cravings']], ['Energy and sleep', ['Tired', 'Trouble sleeping', 'Dizziness', 'Hot flushes', 'Night sweats']], ['Skin and intimate health', ['Acne', 'Itching', 'Unusual discharge', 'Dryness', 'Bleeding after sex', 'Higher sex drive', 'Lower sex drive']]];
+const GROUPS = [
+  ['Pain', ['Cramps', 'Headache', 'Migraine', 'Back pain', 'Pelvic pain', 'Tender breasts', 'Joint pain', 'Muscle aches', 'Leg pain', 'Ovulation pain']],
+  ['Tummy', ['Bloating', 'Nausea', 'Vomiting', 'Constipation', 'Diarrhoea', 'Gas', 'Heartburn', 'Cravings', 'Bigger appetite', 'Smaller appetite']],
+  ['Energy, sleep and focus', ['Tired', 'Trouble sleeping', 'Vivid dreams', 'Dizziness', 'Fainting', 'Brain fog', 'Forgetful', 'Poor concentration']],
+  ['Heat, heart and swelling', ['Hot flushes', 'Night sweats', 'Chills', 'Racing heart', 'Swelling']],
+  ['Skin and hair', ['Acne', 'Oily skin', 'Dry skin', 'Itchy skin', 'Hair loss', 'Extra hair growth']],
+  ['Intimate and bladder', ['Unusual discharge', 'Itching', 'Dryness', 'Bleeding after sex', 'Pain during sex', 'Higher sex drive', 'Lower sex drive', 'Weeing often', 'Pain when weeing', 'Leaking urine']]];
 const SYMPTOMS = GROUPS.flatMap(g => g[1]);
-const ADULT = ['Bleeding after sex', 'Higher sex drive', 'Lower sex drive'];
+const ADULT = ['Bleeding after sex', 'Pain during sex', 'Higher sex drive', 'Lower sex drive'];
 // Never sent to a partner, even when "How I feel" is ticked.
-const PRIVATE = [...ADULT, 'Itching', 'Unusual discharge', 'Dryness'];
-const MOODS = ['Calm', 'Happy', 'Energetic', 'Sensitive', 'Irritable', 'Anxious', 'Low'];
+const PRIVATE = [...new Set([...ADULT, ...GROUPS.at(-1)[1]])];
+const MOODS = ['Calm', 'Happy', 'Energetic', 'Confident', 'Hopeful', 'Grateful', 'Excited', 'Loving', 'Focused', 'Sensitive', 'Irritable', 'Mood swings', 'Tearful', 'Angry', 'Anxious', 'Stressed', 'Overwhelmed', 'Low', 'Lonely', 'Unmotivated', 'Restless', 'Bored', 'Numb'];
+const ENERGY = [['1', 'Very low'], ['2', 'Low'], ['3', 'Okay'], ['4', 'Good'], ['5', 'High']];
+const LIMITS = { temp: [34, 42, 'a temperature between 34 and 42 °C'], weight: [30, 300, 'a weight between 30 and 300 kg'], sleep: [0, 24, 'hours between 0 and 24'] };
 const FACTORS = ['Stress', 'Illness', 'Travel', 'Poor sleep', 'Hard exercise', 'New medication'];
-const GOALS = [['track', 'Track my cycle'], ['conceive', 'Try for a baby']];
+const GOALS = [['track', 'Track my cycle'], ['conceive', 'Try for a baby'], ['peri', 'Track perimenopause']];
 const CONTRA = [['none', 'None, or condoms'], ['copper', 'Copper IUD'], ['hormonal', 'Hormonal (pill, implant, hormonal IUD, injection)'], ['breastfeeding', 'None, but breastfeeding or recently gave birth']];
 const opts = (list, v) => list.map(([k, t]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${t}</option>`).join('');
 const card = (h, body) => `<section class="card">${h ? `<h2>${h}</h2>` : ''}${body}</section>`;
+
+/* ---------- Look ---------- */
+// Kept outside the encrypted data so the lock screen matches. It says nothing about health.
+const dark = matchMedia('(prefers-color-scheme:dark)');
+function theme() { let v = 'light'; try { v = localStorage.getItem('fern-theme') || 'light'; } catch { /* storage blocked */ } const on = v === 'dark' || v === 'auto' && dark.matches; document.documentElement.dataset.theme = on ? 'dark' : 'light'; $('meta[name=theme-color]').content = on ? '#2a1d23' : '#fbeef0'; return v; }
+theme(); dark.addEventListener('change', theme);
 
 /* ---------- Today ---------- */
 const arc = (a, b, r = 92) => { const q = x => { const t = (8 + x * 344 - 90) * Math.PI / 180; return `${(110 + r * Math.cos(t)).toFixed(1)} ${(110 + r * Math.sin(t)).toFixed(1)}`; }; return `M${q(a)}A${r} ${r} 0 ${(b - a) * 344 > 180 ? 1 : 0} 1 ${q(b)}`; };
@@ -42,7 +60,7 @@ function ring(len, segs, at, label, inner) {
   const c = v => Math.min(1, Math.max(0, v / len)), t = (8 + c(at + .5) * 344 - 90) * Math.PI / 180;
   return `<div class="ring"><svg viewBox="0 0 220 220" role="img" aria-label="${esc(label)}"><path class="rt" d="${arc(0, 1)}"/>${segs.filter(([, a, b]) => b >= a).map(([k, a, b]) => `<path class="${k}" d="${arc(c(a), c(b + 1))}"/>`).join('')}<circle class="rn" cx="${110 + 92 * Math.cos(t)}" cy="${110 + 92 * Math.sin(t)}" r="11"/></svg><div class="rin">${inner}</div></div>`;
 }
-const hero = ([a, b], sub) => `<h1><small>${a}</small> ${b}</h1><p class="soft small">${sub}</p>`;
+const hero = ([a, b], sub, pic = '') => `${pic}<h1><small>${a}</small> ${b}</h1><p class="soft small">${sub}</p>`;
 /** Marks for one day, shared by the week strip and the calendar. */
 function mark(p, f, n) {
   const l = p.logs[E.toISO(n)], t = E.toN(today()), per = E.isBleed(l), ok = f && !f.overdue, pp = ok && !per && n > t && n >= f.next.lo && n <= f.next.hi, fe = ok && showFertility(p) && f.window && n >= f.window.lo && n <= f.window.hi && !per, has = l && Object.keys(l).some(k => k !== 'u' && !(k === 'flow' && per));
@@ -52,18 +70,19 @@ function week(p, f) {
   const t = E.toN(today());
   return `<div class="cal week">${[-4, -3, -2, -1, 0, 1, 2].map(i => { const n = t + i, m = mark(p, f, n); return `<div><span aria-hidden="true">${i ? fmt(n, { weekday: 'short' }) : 'Today'}</span><button class="${m.cls}" data-act="log" data-date="${E.toISO(n)}" aria-label="${m.label}" ${i > 0 ? 'disabled' : ''}>${fmt(n, { day: 'numeric' })}</button></div>`; }).join('')}</div>`;
 }
-const tile = (h, body, cls = '') => `<li class="tile ${cls}"><h3>${h}</h3>${body}</li>`;
+const tile = (h, body, cls = '', pic = '') => `<li class="tile ${cls}"><h3>${h}</h3>${body}${art(pic)}</li>`;
 const PAIN_TIP = '<p>Heat and gentle exercise both eased period pain in a review of 23 trials.</p><p class="small"><a href="https://doi.org/10.1186/s12906-019-2433-8" rel="noreferrer">Armour 2019</a></p>';
 function tiles(p, f) {
   const t = E.toN(today()), out = [], l = p.logs[today()] || {}, ph = E.phase(p, f, today()), soon = f && !f.overdue && t >= f.next.lo - 7 && !E.isBleed(l), feel = [...(l.symptoms || []), ...(l.mood || [])];
-  out.push(tile('How are you today?', `<p>${feel.length ? feel.slice(0, 4).map(esc).join(', ') + (feel.length > 4 ? ` and ${feel.length - 4} more` : '') : 'Add symptoms, mood and anything else.'}</p><button class="btn" data-act="log" data-date="${today()}">${feel.length ? 'Edit' : 'Add'}</button>`, 'a'));
-  const pat = f && !f.overdue && E.pattern(p, f.cd); if (pat) out.push(tile('Your pattern', `<p><strong>${esc(pat.name)}</strong> around this point in ${pat.hits} of your last ${pat.of} cycles.</p>`, 'b'));
-  if (E.isBleed(l) || (l.symptoms || []).includes('Cramps')) out.push(tile('Easing cramps', PAIN_TIP, 'c'));
-  else if (soon) out.push(tile('Before your period', '<p>Some people notice changes in mood or body in the days before a period. Logging them shows whether you have a pattern.</p><p class="small"><a href="https://www.healthdirect.gov.au/premenstrual-syndrome-pms" rel="noreferrer">healthdirect on PMS</a></p>', 'c'));
-  if (showFertility(p) && ph === 'Likely fertile days') out.push(tile('Why these days', '<p>Pregnancy is possible from sex on about six days: the five before ovulation and the day itself.</p><p class="small"><a href="https://doi.org/10.1056/NEJM199512073332301" rel="noreferrer">Wilcox 1995</a></p>', 'd'));
-  else if (ph && ph !== 'Period') out.push(tile('Why dates move', '<p>Most of the difference between cycles comes from the days before ovulation, so your next period is a range, not a date.</p><p class="small"><a href="https://doi.org/10.1038/s41746-019-0152-7" rel="noreferrer">Bull 2019</a></p>', 'd'));
-  const fact = FACTS[t % FACTS.length]; out.push(tile('Today’s fact', `<p>${fact[0]}</p><p class="small"><a href="${fact[2]}" rel="noreferrer">${fact[1]}</a></p>`, 'b'));
-  out.push(tile('Something not right?', '<p>Check whether your symptoms are worth a doctor’s visit.</p><button class="btn" data-act="symcheck">Check symptoms</button>', 'a'));
+  out.push(tile('How are you today?', `<p>${feel.length ? feel.slice(0, 4).map(esc).join(', ') + (feel.length > 4 ? ` and ${feel.length - 4} more` : '') : 'Add symptoms, mood and anything else.'}</p><button class="btn" data-act="log" data-date="${today()}">${feel.length ? 'Edit' : 'Add'}</button>`, 'a', 'feel'));
+  const pat = f && !f.overdue && E.pattern(p, f.cd); if (pat) out.push(tile('Your pattern', `<p><strong>${esc(pat.name)}</strong> around this point in ${pat.hits} of your last ${pat.of} cycles.</p>`, 'b', 'pattern'));
+  if (E.isBleed(l) || (l.symptoms || []).includes('Cramps')) out.push(tile('Easing cramps', PAIN_TIP, 'c', 'heat'));
+  else if (soon) out.push(tile('Before your period', '<p>Some people notice changes in mood or body in the days before a period. Logging them shows whether you have a pattern.</p><p class="small"><a href="https://www.healthdirect.gov.au/premenstrual-syndrome-pms" rel="noreferrer">healthdirect on PMS</a></p>', 'c', 'calendar'));
+  if (showFertility(p) && ph === 'Likely fertile days') out.push(tile('Why these days', '<p>Pregnancy is possible from sex on about six days: the five before ovulation and the day itself.</p><p class="small"><a href="https://doi.org/10.1056/NEJM199512073332301" rel="noreferrer">Wilcox 1995</a></p>', 'd', 'bloom'));
+  else if (ph && ph !== 'Period') out.push(tile('Why dates move', '<p>Most of the difference between cycles comes from the days before ovulation, so your next period is a range, not a date.</p><p class="small"><a href="https://doi.org/10.1038/s41746-019-0152-7" rel="noreferrer">Bull 2019</a></p>', 'd', 'calendar'));
+  const fact = FACTS[t % FACTS.length]; out.push(tile('Today’s fact', `<p>${fact[0]}</p><p class="small"><a href="${fact[2]}" rel="noreferrer">${fact[1]}</a></p>`, 'b', 'leaf'));
+  const rd = readable()[t % readable().length]; out.push(tile('Worth a read', `<p>${rd.t}</p><button class="btn" data-act="article" data-id="${rd.id}">Read</button>`, 'd', 'book'));
+  out.push(tile('Something not right?', '<p>Check whether your symptoms are worth a doctor’s visit.</p><button class="btn" data-act="symcheck">Check symptoms</button>', 'a', 'care'));
   return `<ul class="tiles" tabindex="0" aria-label="For today">${out.join('')}</ul>`;
 }
 function periodButton(p, f) {
@@ -97,30 +116,35 @@ function viewToday() {
   const p = P(), t = today();
   if (E.activePregnancy(p)) return viewPregnant(p);
   const f = E.forecast(p, t), pause = E.paused(p), log = p.logs[t] || {};
-  const logBtn = `<button class="btn pri wide" data-act="log" data-date="${t}">${Object.keys(log).some(k => k !== 'u') ? 'Edit today’s log' : 'Log today'}</button>`;
+  const logBtn = `<button class="btn pri wide" data-act="log" data-date="${t}">${Object.keys(log).some(k => k !== 'u') ? 'Edit today’s log' : 'Log today'}</button>` + pillCard(p);
   let h = '';
   if (pause) h = `<h1>${log.flow ? 'Bleeding logged today' : 'Tracking without predictions'}</h1><p class="soft">${pause === 'hormonal' ? 'Hormonal contraception changes or stops ovulation, so cycle predictions would be misleading.' : 'Cycles are hard to predict after birth or while breastfeeding, and you can ovulate before your first period returns.'} You can still log everything.</p>${logBtn}`;
   else {
     if (f && !f.overdue) {
       const ph = E.phase(p, f, t), len = f.next.hi - f.start + 1, bl = f.days.filter(d => E.isBleed(p.logs[E.toISO(d.n)])).map(d => d.d - 1), fert = showFertility(p) && f.window;
       const segs = [...(fert ? [['rf', f.window.lo - f.start, f.window.hi - f.start]] : []), ['rx', f.next.lo - f.start, len - 1], ...bl.map(d => ['rp', d, d])];
-      h = `<p class="date">${fmt(t, { weekday: 'long', day: 'numeric', month: 'long' })}</p>${week(p, f)}` + ring(len, segs, f.cd - 1, `Cycle day ${f.cd}. Next period likely ${range(f.next.lo, f.next.hi)}.${fert ? ` Likely fertile days ${range(f.window.lo, f.window.hi)}.` : ''}`, hero(headline(p, f), `Cycle day ${f.cd}${ph && ph !== 'Period' && showFertility(p) ? `<br>${ph}` : ''}`))
-        + `<div class="key mid"><span><i class="k1"></i>Period</span>${fert ? '<span><i class="k5"></i>Likely fertile</span>' : ''}<span><i class="k4"></i>Period may start</span></div>` + periodButton(p, f) + logBtn + tiles(p, f);
+      h = `<p class="date">${fmt(t, { weekday: 'long', day: 'numeric', month: 'long' })}</p>${week(p, f)}` + ring(len, segs, f.cd - 1, `Cycle day ${f.cd}. Next period likely ${range(f.next.lo, f.next.hi)}.${fert ? ` Likely fertile days ${range(f.window.lo, f.window.hi)}.` : ''}`, hero(headline(p, f), `Cycle day ${f.cd}${ph && ph !== 'Period' && showFertility(p) ? `<br>${ph}` : ''}`, art(ph === 'Period' ? 'period' : ph === 'Likely fertile days' && showFertility(p) ? 'bloom' : ph === 'After ovulation' ? 'leaf' : 'bud')))
+        + `<div class="key mid"><span><i class="k1"></i>Period</span>${fert ? '<span><i class="k5"></i>Likely fertile</span>' : ''}<span><i class="k4"></i>Period may start</span></div>` + periodButton(p, f) + logBtn + tiles(p, f) + (p.goal === 'peri' ? periCard(p) : '');
       h += `<div class="two" id="stats"><section class="card"><p class="small soft">Next period</p><p class="big">${range(f.next.lo, f.next.hi)}</p><p class="small soft">8 in 10 chance it starts in this range</p></section>`;
       h += showFertility(p) ? `<section class="card"><p class="small soft">Chance of conceiving today</p><p class="big">${E.band(f.today.chance)}, ${pct(f.today.chance)}</p><p class="small soft">From unprotected sex today</p></section></div>` : `<section class="card"><p class="small soft">Usual cycle</p><p class="big">${Math.round(f.model.mean)} days</p><p class="small soft">${f.model.n ? `From ${plural(f.model.n, 'cycle')} logged` : 'A starting estimate'}</p></section></div>`;
       if (showFertility(p)) h += fertilityCard(p, f);
       if (f.lateBy >= 3 && Object.keys(p.logs).some(d => E.toN(d) >= f.start && p.logs[d].sex === 'unprotected')) h += card('Could you be pregnant?', '<p>Your period is later than usual and you logged unprotected sex. A home pregnancy test can tell you.</p>');
-    } else if (f) h = `<h1>Day ${f.cd}, period not logged</h1>${week(p, f)}<p class="soft">It is well past the expected date, so Fern has stopped predicting. If you had a period, add it. If not, consider a pregnancy test.</p>${periodButton(p, f)}${logBtn}<button class="btn wide" data-act="addperiod">Add a missed period</button>`;
+    } else if (f) h = `<h1>Day ${f.cd}, period not logged</h1>${week(p, f)}<p class="soft">It is well past the expected date, so Fern has stopped predicting. If you had a period, add it. If not, consider a pregnancy test.${p.goal === 'peri' ? ' Skipped periods are common in perimenopause.' : ''}</p>${periodButton(p, f)}${logBtn}<button class="btn wide" data-act="addperiod">Add a missed period</button>`;
     else if (E.awaitingPeriod(p)) h = `<h1>Predictions are paused</h1><p class="soft">They will restart when you log your next period. Ovulation can return before then.</p><button class="btn pri wide" data-act="log" data-date="${t}">Log today</button>`;
-    else h = `<h1>Log a period to begin</h1><p class="soft">Add the first day of your last period and Fern can estimate what comes next.</p><button class="btn pri wide" data-act="addperiod">Add a past period</button><button class="btn wide" data-act="log" data-date="${t}">Log today</button>`;
+    else h = `${art('garden')}<h1>Log a period to begin</h1><p class="soft">Add the first day of your last period and Fern can estimate what comes next.</p><button class="btn pri wide" data-act="addperiod">Add a past period</button><button class="btn wide" data-act="log" data-date="${t}">Log today</button>`;
   }
+  if (p.goal === 'peri' && !(f && !f.overdue)) h += periCard(p);
   if (!young(p) && Object.entries(p.logs).some(([d, l]) => l.ptest === 'positive' && E.toN(t) - E.toN(d) < 60 && !(p.pregnancies || []).some(x => x.ended && x.ended >= d))) h = card('You logged a positive test', '<p>Switch to pregnancy mode for your weeks, due date and checkups.</p><button class="btn pri wide" data-act="startpreg">Start pregnancy mode</button>') + h;
-  return h + checksCard(p) + backupNudge();
+  return h + calendarNudge(p) + checksCard(p) + backupNudge();
+}
+/** Simple line chart. Points are [x, value]; `lab` turns an x into its label. */
+function line(pts, label, lab, dp = 1) {
+  const vs = pts.map(x => x[1]), pad = Math.max(.1, (Math.max(...vs) - Math.min(...vs)) * .08), lo = Math.min(...vs) - pad, hi = Math.max(...vs) + pad, a = pts[0][0], z = pts.at(-1)[0], x = d => 42 + (d - a) / Math.max(1, z - a) * 286, y = v => 84 - (v - lo) / (hi - lo) * 74;
+  return `<svg class="chart" viewBox="0 0 340 104" role="img" aria-label="${label}, from ${Math.min(...vs)} to ${Math.max(...vs)}"><text x="0" y="16">${Math.max(...vs).toFixed(dp)}</text><text x="0" y="84">${Math.min(...vs).toFixed(dp)}</text><polyline class="tl" points="${pts.map(q => `${x(q[0]).toFixed(1)},${y(q[1]).toFixed(1)}`).join(' ')}"/>${pts.map(q => `<circle class="tp" cx="${x(q[0]).toFixed(1)}" cy="${y(q[1]).toFixed(1)}" r="3"/>`).join('')}<text x="42" y="102">${lab(a)}</text><text x="328" y="102" text-anchor="end">${lab(z)}</text></svg>`;
 }
 function tempChart(p, f) {
   const pts = f.days.filter(d => +p.logs[E.toISO(d.n)]?.temp).map(d => [d.d, +p.logs[E.toISO(d.n)].temp]); if (pts.length < 3) return '';
-  const lo = Math.min(...pts.map(x => x[1])) - .1, hi = Math.max(...pts.map(x => x[1])) + .1, a = pts[0][0], z = pts.at(-1)[0], x = d => 38 + (d - a) / Math.max(1, z - a) * 290, y = v => 84 - (v - lo) / (hi - lo) * 74;
-  return `<h3>Temperature</h3><svg class="chart" viewBox="0 0 340 104" role="img" aria-label="Waking temperature from day ${a} to day ${z}, ${(lo + .1).toFixed(2)} to ${(hi - .1).toFixed(2)} degrees"><text x="0" y="16">${(hi - .1).toFixed(1)}°</text><text x="0" y="84">${(lo + .1).toFixed(1)}°</text><polyline class="tl" points="${pts.map(q => `${x(q[0]).toFixed(1)},${y(q[1]).toFixed(1)}`).join(' ')}"/>${pts.map(q => `<circle class="tp" cx="${x(q[0]).toFixed(1)}" cy="${y(q[1]).toFixed(1)}" r="3.5"/>`).join('')}<text x="38" y="102">Day ${a}</text><text x="328" y="102" text-anchor="end">Day ${z}</text></svg><p class="small soft">${f.ev.some(e => e.kind === 'Temperature rise') ? 'A lasting rise shows, which suggests you have ovulated.' : 'No lasting rise yet. A rise that stays up for 3 days suggests ovulation has happened.'}</p>`;
+  return `<h3>Temperature, °C</h3>${line(pts, 'Waking temperature', d => `Day ${d}`)}<p class="small soft">${f.ev.some(e => e.kind === 'Temperature rise') ? 'A lasting rise shows, which suggests you have ovulated.' : 'No lasting rise yet. A rise that stays up for 3 days suggests ovulation has happened.'}</p>`;
 }
 function fertilityCard(p, f) {
   const c = E.cycleChance(p, f), a = E.age(p, today()), sure = f.ev.length;
@@ -142,7 +166,7 @@ function backupNudge() {
 }
 function weekCard(w, now = w) {
   const x = WEEKS[w]; if (!x) return '';
-  return `<section class="card" id="week"><div class="top"><button class="btn" data-act="pweek" data-w="${w - 1}" data-now="${now}" aria-label="Previous week" ${WEEKS[w - 1] ? '' : 'disabled'}>‹</button><h2>Week ${w}${w === now ? '' : w < now ? ', past' : ', ahead'}</h2><button class="btn" data-act="pweek" data-w="${w + 1}" data-now="${now}" aria-label="Next week" ${WEEKS[w + 1] ? '' : 'disabled'}>›</button></div><h3>Your baby</h3><p>${x[0]}</p><h3>You</h3><p>${x[1]}</p><p class="small"><a href="https://www.pregnancybirthbaby.org.au/pregnancy-at-week-${w}" target="_blank" rel="noreferrer">More on week ${w} from Pregnancy, Birth and Baby</a></p></section>`;
+  return `<section class="card" id="week"><div class="top"><button class="btn" data-act="pweek" data-w="${w - 1}" data-now="${now}" aria-label="Previous week" ${WEEKS[w - 1] ? '' : 'disabled'}>‹</button><h2>Week ${w}${w === now ? '' : w < now ? ', past' : ', ahead'}</h2><button class="btn" data-act="pweek" data-w="${w + 1}" data-now="${now}" aria-label="Next week" ${WEEKS[w + 1] ? '' : 'disabled'}>›</button></div><div class="pic">${baby(w)}</div><p class="small soft mid">A simple drawing, not to scale</p><h3>Your baby</h3><p>${x[0]}</p><h3>You</h3><p>${x[1]}</p><p class="small"><a href="https://www.pregnancybirthbaby.org.au/pregnancy-at-week-${w}" target="_blank" rel="noreferrer">More on week ${w} from Pregnancy, Birth and Baby</a></p></section>`;
 }
 function viewPregnant(p) {
   const g = E.pregnancy(p, today()), left = g.due - E.toN(today());
@@ -195,9 +219,14 @@ function openLog(d) {
   <div class="sh">${preg && l.flow ? '<p class="note"><strong>Bleeding in pregnancy: contact your midwife, doctor or hospital immediately.</strong></p>' : ''}
   <h3>Bleeding</h3>${chips('flow', FLOW, l.flow, false, 'p')}
   <h3>Symptoms</h3><div class="find"><input id="custom" type="search" maxlength="30" autocomplete="off" enterkeyhint="done" aria-label="Find or add a symptom" placeholder="Find or add a symptom"><button class="btn" data-act="addsym">Add</button></div>
-  <div id="syms">${groups.map(([g, x]) => `<section><h4>${g}</h4>${chips('symptoms', x, l.symptoms, true)}</section>`).join('')}<p class="small soft" id="nosym" hidden>Not in the list. Tap Add to create it.</p></div>
+  <div id="syms">${groups.map(([g, x], i) => { const n = x.filter(q => l.symptoms?.includes(q)).length; return `<details ${n || !i || g === 'Your own' ? 'open' : ''}><summary>${g}${n ? ` (${n})` : ''}</summary>${chips('symptoms', x, l.symptoms, true)}</details>`; }).join('')}<p class="small soft" id="nosym" hidden>Not in the list. Tap Add to create it.</p></div>
   <h3>Pain, 0 to 10</h3>${chips('pain', [...Array(11).keys()].map(String), l.pain, false)}
   <h3>Mood</h3>${chips('mood', MOODS, l.mood, true)}
+  <h3>Energy</h3>${chips('energy', ENERGY, l.energy)}
+  <details ${l.sleep || l.water || l.weight ? 'open' : ''}><summary>Sleep, water${grown(p) ? ' and weight' : ''}</summary>
+  <label class="f">Sleep, hours<input data-in="sleep" type="number" inputmode="decimal" step="0.25" min="0" max="24" value="${esc(l.sleep)}"></label>
+  <div class="top"><span><strong>Water</strong>, glasses</span><span class="step"><button class="btn" data-act="water" data-by="-1" aria-label="One glass less">−</button><output id="water">${l.water || 0}</output><button class="btn" data-act="water" data-by="1" aria-label="One glass more">+</button></span></div>
+  ${grown(p) ? `<label class="f">Weight, kg<small>Optional. Never shared</small><input data-in="weight" type="number" inputmode="decimal" step="0.1" min="30" max="300" value="${esc(l.weight)}"></label>` : ''}</details>
   <h3>Things that can shift a cycle</h3>${chips('factors', FACTORS, l.factors, true)}
   ${adult ? `<h3>Sex</h3>${chips('sex', [['protected', 'Protected'], ['unprotected', 'Unprotected']], l.sex)}` : ''}
   ${adult && !preg ? `<details ${showFertility(p) || l.lh || l.mucus || l.temp ? 'open' : ''}><summary>Fertility signs</summary>
@@ -206,6 +235,7 @@ function openLog(d) {
   <label class="f">Waking temperature, °C<small>Taken before getting up</small><input data-in="temp" type="number" inputmode="decimal" step="0.01" min="34" max="42" value="${esc(l.temp)}"></label>
   <h3>Ovulation</h3>${chips('ovulation', [['yes', 'Confirmed today (scan or doctor)']], l.ovulation)}</details>` : ''}
   ${adult ? `<h3>Pregnancy test</h3>${chips('ptest', [['negative', 'Negative'], ['positive', 'Positive']], l.ptest)}` : ''}
+  ${p.remind?.pill || l.pill ? `<h3>Pill or medicine</h3>${chips('pill', [['taken', 'Taken'], ['missed', 'Missed']], l.pill)}` : ''}
   <label class="f">Medication or supplements<input data-in="meds" maxlength="200" value="${esc(l.meds)}"></label>
   <label class="f">Notes<textarea data-in="notes" rows="3" maxlength="2000">${esc(l.notes)}</textarea></label>
   <button class="btn pri wide" data-act="close">Done</button></div>`;
@@ -233,6 +263,43 @@ function symResult(c, lv) {
 }
 
 /* ---------- Insights ---------- */
+function bodyCard(p) {
+  const t = E.toN(today()), rows = Object.entries(p.logs).map(([d, l]) => [E.toN(d), l]).filter(([n]) => n > t - 90 && n <= t).sort((a, b) => a[0] - b[0]), get = k => rows.filter(([, l]) => l[k] !== undefined).map(([n, l]) => [n, +l[k]]), avg = a => a.reduce((x, y) => x + y[1], 0) / a.length;
+  const kg = grown(p) ? get('weight') : [], en = get('energy'), sl = get('sleep'), wa = get('water'); if (kg.length < 2 && en.length < 3 && sl.length < 3 && wa.length < 3) return '';
+  let h = ''; if (en.length >= 3) { const on = en.filter(([n]) => E.isBleed(p.logs[E.toISO(n)])), off = en.filter(([n]) => !E.isBleed(p.logs[E.toISO(n)])), w = v => ENERGY[Math.round(v) - 1][1].toLowerCase(); h += `<h3>Energy</h3>${line(en, 'Energy, 1 to 5', n => fmt(n), 0)}${on.length > 1 && off.length > 1 ? (w(avg(on)) === w(avg(off)) ? '<p>About the same on your period as on other days.</p>' : `<p>Usually ${w(avg(on))} on your period and ${w(avg(off))} on other days.</p>`) : ''}`; }
+  if (kg.length >= 2) h += `<h3>Weight, kg</h3>${line(kg, 'Weight in kilograms', n => fmt(n))}`;
+  const r = [sl.length >= 3 && ['Average sleep', `${avg(sl).toFixed(1)} hours`], wa.length >= 3 && ['Average water', `${avg(wa).toFixed(1)} glasses`]].filter(Boolean); if (r.length) h += `<table>${r.map(([a, b]) => `<tr><th scope="row">${a}</th><td>${b}</td></tr>`).join('')}</table>`;
+  return card('Body, last 90 days', h);
+}
+/* ---------- Perimenopause ---------- */
+function periCard(p) {
+  const st = E.menopauseStage(p, today()), t = E.toN(today()), a = E.age(p, today()), mon = t - (new Date(t * E.DAY).getUTCDay() + 6) % 7, wk = Array.from({ length: 12 }, (_, i) => { const s = mon - (11 - i) * 7; let n = 0; for (let d = s; d < s + 7; d++) { const l = p.logs[E.toISO(d)]; if ([...(l?.symptoms || []), ...(l?.mood || [])].some(x => PERI.includes(x))) n++; } return n; });
+  const cnt = {}; for (const [d, l] of Object.entries(p.logs)) if (E.toN(d) > t - 84) for (const x of [...(l.symptoms || []), ...(l.mood || [])]) if (PERI.includes(x)) cnt[x] = (cnt[x] || 0) + 1;
+  const top = Object.entries(cnt).sort((x, y) => y[1] - x[1]).slice(0, 4);
+  return card('Perimenopause', `${st ? `<p class="big">${STAGES[st][0]}</p><p>${STAGES[st][1]}</p>${['early', 'late'].includes(st) ? '<p class="small soft">Only if every period is logged. Other things can cause this too, so it is a pattern to discuss, not a diagnosis.</p>' : ''}` : `<p>${E.paused(p) ? 'Hormonal contraception and breastfeeding change bleeding, so Fern cannot read a pattern from your periods.' : 'Log your periods to see how your cycles are changing.'} You can still track symptoms.</p>`}
+  <h3>Days with symptoms, last 12 weeks</h3><svg class="chart" viewBox="0 0 340 78" role="img" aria-label="Days with symptoms each week, oldest first: ${wk.join(', ')}">${wk.map((n, i) => `<rect class="hb" x="${i * 28 + 4}" y="4" width="20" height="56" rx="6"/>${n ? `<rect class="gp" x="${i * 28 + 4}" y="${60 - n * 8}" width="20" height="${n * 8}" rx="6"/>` : ''}`).join('')}<text x="4" y="75">12 weeks ago</text><text x="332" y="75" text-anchor="end">This week</text></svg>
+  ${top.length ? `<p>Most often: ${top.map(([x, n]) => `${x.toLowerCase()} (${plural(n, 'day')})`).join(', ')}.</p>` : ''}
+  <p><strong>Pregnancy is still possible</strong> until menopause is confirmed.</p>${a !== null && a < 45 && ['early', 'late', 'post'].includes(st) ? '<p class="note">You are under 45, so it is worth seeing a doctor about changing or missing periods.</p>' : ''}
+  <button class="btn wide" data-act="article" data-id="peri">Understand perimenopause</button><p class="small soft">${PERI_SRC.map(([n, u]) => `<a href="${u}" target="_blank" rel="noreferrer">${n}</a>`).join(', ')}</p>`);
+}
+
+/* ---------- Articles ---------- */
+const readable = () => ARTICLES.filter(a => !a.adult || !young(P()));
+const learnCard = () => card('Learn', `<ul class="plain learn">${readable().map(a => `<li><button data-act="article" data-id="${a.id}">${art(a.pic)}<span>${a.t}</span></button></li>`).join('')}</ul>`);
+function openArticle(id) {
+  const a = readable().find(x => x.id === id); if (!a) return;
+  dialog(a.t, `<div class="pic">${art(a.pic)}</div>${a.p.map(x => `<p>${x}</p>`).join('')}<p class="small soft">General information, not medical advice. Sources: ${a.s.map(([n, u]) => `<a href="${u}" target="_blank" rel="noreferrer">${n}</a>`).join(', ')}.</p>`);
+}
+
+/* ---------- Questions for two ---------- */
+const cleanQuiz = q => Object.fromEntries(QUIZ.filter(([k, , o]) => Number.isInteger(q?.[k]) && q[k] >= 0 && q[k] < o.length).map(([k]) => [k, q[k]]));
+/** Someone's answer stays hidden until you have answered too. `side` is mine or got. */
+function quizCard(mine, theirs, who, side) {
+  mine ||= {}; theirs ||= {}; const done = QUIZ.filter(([k]) => k in mine), next = QUIZ.filter(([k]) => !(k in mine)).sort((a, b) => (b[0] in theirs) - (a[0] in theirs))[0];
+  return `<section class="card" id="quiz"><h2>Questions for two</h2>${next ? `<h3>${next[1]}</h3>${next[0] in theirs ? `<p class="small soft">${who} has answered. Answer to see it.</p>` : ''}<div class="chips">${next[2].map((o, i) => `<button class="chip" data-act="quiz" data-side="${side}" data-q="${next[0]}" data-v="${i}">${o}</button>`).join('')}</div>` : '<p>You have answered them all.</p>'}
+  ${done.length ? `<details><summary>Answers (${done.length})</summary><ul class="plain">${done.map(([k, q, o]) => `<li><strong>${q}</strong><br>You: ${o[mine[k]]}<br>${who}: ${k in theirs ? o[theirs[k]] : 'not answered yet'} <button class="link" data-act="quizclear" data-side="${side}" data-q="${k}">Change mine</button></li>`).join('')}</ul></details>` : ''}<p class="small soft">Your answers go to ${who}, encrypted.</p></section>`;
+}
+
 /** Which cycle days each common symptom falls on, over the last six cycles. */
 function symptomMap(p) {
   const c = E.cycles(p), cs = [...c.done.filter(x => x.usable).slice(-6), ...(c.current && !E.activePregnancy(p) ? [{ start: c.current.start, len: E.toN(today()) - c.current.start + 1 }] : [])], m = {}; let max = 28;
@@ -258,9 +325,10 @@ function viewInsights() {
     const slot = E.isBleed(l) ? 0 : nx && nx.start - n <= 7 ? 1 : 2; for (const s of [...(l.symptoms || []), ...(l.mood || [])]) (cnt[s] ||= [0, 0, 0])[slot]++; }
   const rows = Object.entries(cnt).sort((a, b) => b[1].reduce((x, y) => x + y) - a[1].reduce((x, y) => x + y)).slice(0, 10);
   if (rows.length) h += card('When symptoms and moods show up', `<table><thead><tr><th>Days logged</th><th>On period</th><th>Week before</th><th>Other</th></tr></thead><tbody>${rows.map(([s, v]) => `<tr><td>${esc(s)}</td>${v.map(x => `<td>${x || '–'}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+  h += bodyCard(p);
   const sm = symptomMap(p); if (sm) h += card('Symptoms through your cycle', sm + '<p class="small soft">Darker means it came up on that day in more of your cycles.</p>');
   if (m.n && !E.paused(p)) h += card('How sure Fern is', `<p>Your cycles average about ${Math.round(m.mean)} days, give or take ${m.sd.toFixed(1)}. ${m.n < 3 ? 'With fewer than 3 cycles, ranges stay wide on purpose.' : 'More logs keep refining this.'}</p>`);
-  return h + checksCard(p) + '<button class="btn wide" data-act="symcheck">Check my symptoms</button><button class="btn pri wide" data-act="report">Summary for my doctor</button>';
+  return h + checksCard(p) + '<button class="btn wide" data-act="symcheck">Check my symptoms</button><button class="btn pri wide" data-act="report">Summary for my doctor</button>' + learnCard();
 }
 function report() {
   const p = P(), t = today(), c = E.cycles(p), done = c.done.slice(-12), a = E.age(p, t), from = E.toN(t) - 180, sy = {};
@@ -271,12 +339,12 @@ function report() {
   app.innerHTML = `<div class="row noprint"><button class="btn" data-act="tab" data-tab="insights">Back</button><button class="btn pri" data-act="print">Print or save PDF</button></div><h1>Cycle summary: ${esc(p.name)}</h1><p>${a ? `Age about ${a}. ` : ''}Prepared ${fmt(t, { day: 'numeric', month: 'long', year: 'numeric' })} from self-logged data.</p>
   <table>${xs.length ? `<tr><th>Average cycle</th><td>${(xs.reduce((q, z) => q + z) / xs.length).toFixed(1)} days, from ${plural(xs.length, 'cycle')}</td></tr><tr><th>Shortest to longest</th><td>${Math.min(...xs)} to ${Math.max(...xs)} days</td></tr>` : ''}${bs.length ? `<tr><th>Average bleeding</th><td>${(bs.reduce((q, z) => q + z) / bs.length).toFixed(1)} days</td></tr>` : ''}<tr><th>Last period started</th><td>${lp ? fmt(lp.start) : 'Not logged'}</td></tr><tr><th>Contraception</th><td>${CONTRA.find(x => x[0] === p.contraception)?.[1] || 'Not given'}</td></tr>${p.goal === 'conceive' ? `<tr><th>Trying to conceive since</th><td>${p.tryingSince ? fmt(p.tryingSince, { month: 'long', year: 'numeric' }) : 'Not given'}</td></tr>` : ''}<tr><th>Heavy flow days, 6 months</th><td>${heavy}</td></tr><tr><th>Highest pain, 6 months</th><td>${pains.length ? `${Math.max(...pains)} of 10` : 'Not logged'}</td></tr><tr><th>Medication noted</th><td>${esc(meds.join('; ')) || 'None'}</td></tr></table>
   <h3>Cycles</h3><table><thead><tr><th>Started</th><th>Cycle length</th><th>Bleeding</th></tr></thead><tbody>${done.map(x => `<tr><td>${fmt(x.start, { day: 'numeric', month: 'short', year: 'numeric' })}</td><td>${x.pregnant ? 'Pregnancy' : `${x.len} days`}</td><td>${x.bleed > 1 ? `${x.bleed} days` : 'Start only'}</td></tr>`).join('') || '<tr><td colspan="3">None complete yet</td></tr>'}</tbody></table>
-  <h3>Symptoms, last 6 months</h3><table>${Object.entries(sy).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<tr><td>${esc(s)}</td><td>${plural(n, 'day')}</td></tr>`).join('') || '<tr><td>None logged</td></tr>'}</table>${map ? `<h3>When symptoms happen, by cycle day</h3>${map}` : ''}${checksCard(p)}<p class="small soft">Private notes and sexual activity are not included.</p>`;
+  <h3>Symptoms, last 6 months</h3><table>${Object.entries(sy).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<tr><td>${esc(s)}</td><td>${plural(n, 'day')}</td></tr>`).join('') || '<tr><td>None logged</td></tr>'}</table>${map ? `<h3>When symptoms happen, by cycle day</h3>${map}` : ''}${p.goal === 'peri' && E.menopauseStage(p, t) ? `<h3>Perimenopause pattern (STRAW+10 bleeding criteria)</h3><p>${STAGES[E.menopauseStage(p, t)][0]}. ${STAGES[E.menopauseStage(p, t)][1]}</p>` : ''}${checksCard(p)}<p class="small soft">Private notes, weight and sexual activity are not included.</p>`;
   scrollTo(0, 0);
 }
 
 /* ---------- Partner ---------- */
-const SHARE = [['next', 'Next period', 'The likely date range'], ['phase', 'Where I am in my cycle', 'For example, on my period'], ['fertile', 'Likely fertile days', 'And the chance by day'], ['how', 'How I feel', 'Symptoms and mood from the last 3 days'], ['preg', 'Pregnancy', 'Weeks, due date and checkups']];
+const SHARE = [['next', 'Next period', 'The likely date range'], ['phase', 'Where I am in my cycle', 'For example, on my period'], ['fertile', 'Likely fertile days', 'And the chance by day'], ['how', 'How I feel', 'Symptoms and mood from the last 3 days'], ['preg', 'Pregnancy', 'Weeks, due date and checkups'], ['quiz', 'Questions for two', 'You both answer, then see each other’s answers']];
 function payload(p) {
   const t = today(), n = E.toN(t), s = p.share || {}, preg = E.pregnancy(p, t), f = preg ? null : E.forecast(p, t), o = { v: 1, id: p.id, name: p.name, made: t };
   if (f && !f.overdue) {
@@ -286,7 +354,7 @@ function payload(p) {
   }
   if (s.how) { const L = [0, 1, 2].map(i => p.logs[E.toISO(n - i)]).filter(Boolean); o.how = { symptoms: [...new Set(L.flatMap(l => l.symptoms || []))].filter(x => !PRIVATE.includes(x)), mood: [...new Set(L.flatMap(l => l.mood || []))] }; }
   if (s.preg && preg) o.due = preg.due;
-  if (p.helps) o.helps = p.helps;
+  if (p.helps) o.helps = p.helps; if (s.quiz) o.quiz = p.quiz || {};
   return o;
 }
 function viewPartner() {
@@ -295,7 +363,7 @@ function viewPartner() {
   <label class="f">What helps me<small>In your own words, for your partner to see</small><textarea data-prof="helps" rows="3" maxlength="500">${esc(p.helps)}</textarea></label>
   <button class="btn wide" data-act="preview">Preview what they see</button>
   ${p.live ? `<div class="live"><p><strong>Sharing is on.</strong> Changes reach your partner automatically.</p><p class="small soft" id="syncline">${syncLine(p)}</p></div><button class="btn pri wide" data-act="showlink">Show link and code</button><button class="btn wide bad" data-act="stopshare">Stop sharing</button>` : '<button class="btn pri wide" data-act="startshare">Start sharing</button><p class="small soft">What you tick is encrypted on this phone, then kept on an online relay that cannot read it. Stop at any time.</p>'}`);
-  return `<h1>Partner view</h1>${mine}${card('Shared with me', `${got.length ? `<ul class="plain">${got.map((g, i) => `<li><div class="top"><button class="link" data-act="viewgot" data-i="${i}">${esc(g.name)}</button><button class="btn" data-act="delgot" data-i="${i}" aria-label="Remove ${esc(g.name)}">Remove</button></div></li>`).join('')}</ul>` : '<p>When someone shares their link with you, open it or paste it here.</p>'}<label class="f">Paste a share link<input id="paste" autocomplete="off"></label><button class="btn wide" data-act="paste">Open link</button>`)}`;
+  return `<h1>Partner view</h1>${mine}${p.live && s.quiz && !young(p) ? quizCard(p.quiz, p.theirs, 'Your partner', 'mine') : ''}${card('Shared with me', `${got.length ? `<ul class="plain">${got.map((g, i) => `<li><div class="top"><button class="link" data-act="viewgot" data-i="${i}">${esc(g.name)}</button><button class="btn" data-act="delgot" data-i="${i}" aria-label="Remove ${esc(g.name)}">Remove</button></div></li>`).join('')}</ul>` : '<p>When someone shares their link with you, open it or paste it here.</p>'}<label class="f">Paste a share link<input id="paste" autocomplete="off"></label><button class="btn wide" data-act="paste">Open link</button>`)}`;
 }
 function support(o, t, on) {
   const who = esc(o.name), feel = o.how ? [...o.how.symptoms, ...o.how.mood] : [];
@@ -325,6 +393,7 @@ function partnerHTML(o) {
   if (o.fertile) { const d = o.fertile.days.find(x => x[0] === t), w = o.fertile.win;
     h += card('Likely fertile days', `${w ? (t > w[1] ? '<p>Probably passed for this cycle.</p>' : `<p class="big">${range(...w)}</p>`) : '<p>Too uncertain to say.</p>'}${d ? `<p>Chance of conceiving from sex today: <strong>${E.band(d[1]).toLowerCase()}, ${pct(d[1])}</strong></p>` : ''}<p class="small"><strong>Not contraception.</strong> Lower does not mean safe.</p>`); }
   if (o.how) { const l = [...o.how.symptoms, ...o.how.mood]; h += card('Last few days', l.length ? `<p>${l.map(esc).join(', ')}</p>` : '<p>Nothing logged.</p>'); }
+  if (o.quiz && o.live) h += quizCard(o.mine, o.quiz, who, 'got');
   if (o.helps) h += card('What helps', `<p>${esc(o.helps).replace(/&#10;|\n/g, '<br>')}</p>`);
   return h;
 }
@@ -335,7 +404,7 @@ function cleanShare(o) {
   const r = { v: 1, id: String(o.id).slice(0, 40), name: o.name.slice(0, 40), made: o.made };
   if (pair(o.next)) r.next = o.next; if (o.phase && num(o.phase.start)) r.phase = { start: o.phase.start, period: !!o.phase.period };
   if (o.fertile) r.fertile = { win: pair(o.fertile.win), days: (Array.isArray(o.fertile.days) ? o.fertile.days : []).filter(d => Array.isArray(d) && num(d[0]) && d[1] >= 0 && d[1] <= 1).slice(0, 30) };
-  if (o.how) r.how = { symptoms: strs(o.how.symptoms), mood: strs(o.how.mood) }; if (num(o.due)) r.due = o.due; if (typeof o.helps === 'string') r.helps = o.helps.slice(0, 500);
+  if (o.how) r.how = { symptoms: strs(o.how.symptoms), mood: strs(o.how.mood) }; if (num(o.due)) r.due = o.due; if (typeof o.helps === 'string') r.helps = o.helps.slice(0, 500); if (o.quiz && typeof o.quiz === 'object') r.quiz = cleanQuiz(o.quiz);
   return r;
 }
 let linkOut = '';
@@ -357,24 +426,80 @@ async function runSync() {
     // Sharing may have been stopped while the send was in flight; make sure the relay copy goes too.
     if (p.live !== l) { (state.stops ||= []).push({ id: l.id, token: l.token }); changed = true; queueSync(); }
     if (was !== l.err) changed = true; }
+  for (const g of [...(state.received || [])]) if (g.mine && g.reply) try { const r = g.reply; if (await L.push(r, { v: 1, quiz: g.mine })) changed = true; if (!state.received.some(x => x.reply?.id === r.id)) { endReply(g); changed = true; queueSync(); } } catch { /* offline: sent next time */ }
+  if (await syncPush()) changed = true;
   if (changed) { await S.save(state).catch(() => {}); const el = $('#syncline'), p = P(); if (el && p?.live) el.textContent = syncLine(p); }
 }
-function endShare(p) { if (!p.live) return; (state.stops ||= []).push({ id: p.live.id, token: p.live.token }); delete p.live; }
+function endShare(p) { if (!p.live) return; (state.stops ||= []).push({ id: p.live.id, token: p.live.token }); delete p.live; delete p.theirs; }
+/** When a share goes, the partner's own quiz answers are removed from the relay too. */
+function endReply(g) { if (g?.reply) (state.stops ||= []).push({ id: g.reply.id, token: g.reply.token }); }
 /** Fetch the latest for everyone who shares with this device. */
 let pulling = false;
 async function refresh() {
-  if (!sharing || pulling || !state || !unlocked || !state.received?.length) return; pulling = true;
-  for (const g of [...state.received]) try {
+  if (!sharing || pulling || !state || !unlocked) return; pulling = true;
+  for (const p of state.profiles) if (p.live && p.share?.quiz) try { const l = p.live, raw = await L.pull(await L.replyId(l), l.code), q = raw ? cleanQuiz(raw.quiz) : undefined; if (p.live === l && JSON.stringify(q) !== JSON.stringify(p.theirs)) { if (q) p.theirs = q; else delete p.theirs; S.save(state).catch(() => {}); if (tab === 'partner' && p === P() && !viewing && $('#quiz')) $('#quiz').outerHTML = quizCard(p.quiz, p.theirs, 'Your partner', 'mine'); } } catch { /* offline, or not answered */ }
+  for (const g of [...(state.received || [])]) try {
     const raw = await L.pull(g.live.id, g.live.code), i = state.received.indexOf(g); if (i < 0) continue;
-    if (!raw) { state.received.splice(i, 1); S.save(state).catch(() => {}); toast(`${g.name} has stopped sharing.`); if (viewing?.o === g) { viewing = null; render(); } else if (!sheet.open && (tab === 'partner' || !state.profiles.length)) render(); continue; }
-    const o = { ...cleanShare(raw), live: g.live }; if (JSON.stringify(o) === JSON.stringify(g)) continue;
+    if (!raw) { state.received.splice(i, 1); endReply(g); queueSync(); S.save(state).catch(() => {}); toast(`${g.name} has stopped sharing.`); if (viewing?.o === g) { viewing = null; render(); } else if (!sheet.open && (tab === 'partner' || !state.profiles.length)) render(); continue; }
+    const o = { ...cleanShare(raw), live: g.live, ...(g.mine && { mine: g.mine, reply: g.reply }) }; if (JSON.stringify(o) === JSON.stringify(g)) continue;
     state.received[i] = o; S.save(state).catch(() => {}); if (viewing?.o === g) { viewing.o = o; const y = scrollY; render(); scrollTo(0, y); }
   } catch { /* offline: keep showing the last copy */ }
   pulling = false;
 }
-setInterval(() => { if (!document.hidden && viewing && !viewing.preview) refresh(); }, 60000);
+setInterval(() => { if (!document.hidden && (viewing ? !viewing.preview : tab === 'partner')) refresh(); }, 60000);
 addEventListener('online', () => { sync(); refresh(); });
 const incomingHTML = () => `<h1>Someone shared their Fern with you</h1><p>Enter the 12-character code they gave you. You only need to do this once.</p><form data-form="code"><label class="f">Code<input name="code" autocomplete="off" autocapitalize="characters" required></label><button class="btn pri wide">Open</button></form><button class="btn wide" data-act="cancelin">Not now</button>`;
+
+/* ---------- Reminders ---------- */
+const BEFORE = [['1', '1 day before'], ['2', '2 days before'], ['3', '3 days before'], ['5', '5 days before'], ['7', '7 days before']], PACKS = [['daily', 'Every day'], ['21', '21 days, then 7 off'], ['24', '24 days, then 4 off']];
+const iPhone = /iPhone|iPad/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+const clock = hm => new Date(`2000-01-01T${hm}`).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
+const cleanRemind = r => { const hm = (v, d) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : d; return r && typeof r === 'object' ? { by: ['push', 'cal'].includes(r.by) ? r.by : 'off', check: !!r.check, period: !!r.period, pill: !!r.pill, details: !!r.details, time: hm(r.time, '20:00'), pillTime: hm(r.pillTime, '08:00'), days: BEFORE.some(b => +b[0] === +r.days) ? +r.days : 2, pack: PACKS.some(x => x[0] === r.pack) ? r.pack : 'daily', ...(isDate(r.packStart) && { packStart: r.packStart }), ...(Number.isInteger(r.made) && { made: r.made }) } : undefined; };
+function remindCard(p) {
+  const r = p.remind, on = r && r.by !== 'off', q = state.push, list = on ? [r.check && `Daily check-in, ${clock(r.time)}`, r.period && `Period, ${plural(r.days, 'day')} before, ${clock(r.time)}`, r.pill && `Pill or medicine, ${clock(r.pillTime)}`].filter(Boolean) : [];
+  const line = !on ? '' : r.by === 'cal' ? 'From your phone calendar.' : !q || q.err === 'perm' ? '<strong>Notifications are blocked on this device.</strong> Allow them for Fern in your phone settings, then set up reminders again.' : q.err ? 'Waiting for a connection to update your reminders.' : 'Sent as Fern notifications. Open Fern at least once a month to keep them going.';
+  return card('Reminders', `${on ? `<ul class="plain">${list.map(x => `<li>${x}</li>`).join('')}</ul><p class="small soft" id="remindline">${line}</p>` : '<p>Get a nudge to log, take a pill or expect your period.</p>'}<button class="btn wide" data-act="remind">${on ? 'Change reminders' : 'Set up reminders'}</button>${on && r.by === 'push' && q && !q.err ? '<button class="btn wide" data-act="testpush">Send a test</button>' : ''}`);
+}
+function openRemind() {
+  const p = P(), r = p.remind || cleanRemind({ check: true, period: true }), can = sharing && R.supported(), by = r.by === 'off' ? (can ? 'push' : 'cal') : r.by, box = (n, t, h = '') => `<label class="tog"><input type="checkbox" name="${n}" ${r[n] ? 'checked' : ''}><span>${t}${h ? `<small>${h}</small>` : ''}</span></label>`, rad = (v, t, h, off) => `<label class="tog"><input type="radio" name="by" value="${v}" ${by === v ? 'checked' : ''} ${off ? 'disabled' : ''}><span>${t}<small>${h}</small></span></label>`;
+  dialog('Reminders', `<form data-form="remind"><h3>Remind me with</h3>
+  ${rad('push', 'Fern notifications', can ? 'Follow your predictions. The relay holds your phone’s notification address, the times and sealed messages it cannot read.' : iPhone ? 'On iPhone, first tap Share, then Add to Home Screen, and open Fern from there. That copy starts empty, so save a backup here and restore it there.' : 'This browser does not support them.', !can)}
+  ${rad('cal', 'My phone calendar', 'Nothing goes to the relay. Anyone who can see your calendar can see the events, and dates do not move by themselves.')}${rad('off', 'Off', 'No reminders')}
+  <div class="rf"><h3>What for</h3>${box('check', 'Daily check-in')}${box('period', 'Period coming up')}<label class="f">Time<input name="time" type="time" required value="${r.time}"></label><label class="f">Period reminder<select name="days">${opts(BEFORE, String(r.days))}</select></label>
+  <p class="small soft">With both on, the period reminder takes the place of that day’s check-in, so its timing gives nothing away.</p>
+  ${box('pill', 'Pill or medicine')}<div class="pf"><label class="f">Pill time<input name="pillTime" type="time" required value="${r.pillTime}"></label><label class="f">Pill days<select name="pack">${opts(PACKS, r.pack)}</select></label><label class="f">First day of your current pack<small>Only needed if you have days off</small><input name="packStart" type="date" max="${today()}" value="${esc(r.packStart)}"></label>
+  <p class="small soft">Notifications can be several minutes late or fail to arrive. For a pill that must be on time, set a phone alarm too.</p></div>
+  <h3>Wording</h3>${box('details', 'Say what the reminder is for', 'Off: “Time to check in with Fern.” On: anyone who sees your screen can read it.')}</div>
+  <button class="btn pri wide">Save</button></form>`);
+}
+/** Keeps the relay's copy of this phone's reminders up to date. Returns true if anything changed. */
+async function syncPush() {
+  const q = state.push; if (!state.profiles.some(p => p.remind?.by === 'push')) { if (!q) return false; endPush(); await R.forget(); queueSync(); return true; }
+  if (!q) return false; const was = q.err; let sent = false;
+  try { const to = await R.address(q); if (!to) q.err = 'perm'; else { const items = R.pending(q, state.profiles, to.endpoint); if (items) { await L.schedule(q, await R.seal(q, to, items)); q.last = items; q.to = to.endpoint; sent = true; } delete q.err; } } catch { q.err = 'net'; }
+  if (state.push !== q) { (state.stops ||= []).push({ id: q.id, token: q.token, kind: 'r' }); queueSync(); return true; } // switched off meanwhile
+  if (was !== q.err && tab === 'settings' && !sheet.open && !viewing && !$('form')) { const y = scrollY; render(); scrollTo(0, y); }
+  return sent || was !== q.err;
+}
+function endPush() { const q = state.push; if (q) { (state.stops ||= []).push({ id: q.id, token: q.token, kind: 'r' }); delete state.push; } }
+async function giveFile(file) {
+  if (navigator.canShare?.({ files: [file] }) && matchMedia('(pointer:coarse)').matches) try { await navigator.share({ files: [file] }); return true; } catch { return false; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); return true;
+}
+async function makeCalendar(p, only) {
+  const text = R.ics(p, only); if (!text) return toast('There is no date to add yet.');
+  if (!await giveFile(new File([text], 'fern-reminders.ics', { type: 'text/calendar' }))) return toast('Calendar file not saved.');
+  const n = p.remind.period ? R.periodDay(p) : null; if (n !== null) p.remind.made = n; else delete p.remind.made; save(); render(); toast('Open the file to add it to your calendar.');
+}
+/** A calendar cannot follow the prediction, so ask for a new date when it has moved. */
+function calendarNudge(p) {
+  const r = p.remind; if (r?.by !== 'cal' || !r.period) return ''; const n = R.periodDay(p); if (n === null || n <= E.toN(today()) || r.made !== undefined && Math.abs(n - r.made) < 2) return '';
+  return card('Update your calendar', `<p>Your period reminder should now be on ${fmt(n)}.${r.made > E.toN(today()) ? ` Delete the old one on ${fmt(r.made)}.` : ''}</p><button class="btn wide" data-act="recal">Add the new date</button>`);
+}
+function pillCard(p) {
+  const r = p.remind, l = p.logs[today()]?.pill; if (!r?.pill || r.by === 'off') return ''; if (!R.pillDay(r, E.toN(today()))) return card('Pill', '<p>A day off in your pack today.</p>');
+  return `<section class="card top" id="pill"><span><strong>Pill or medicine</strong><br><span class="small soft">${l === 'taken' ? 'Taken today' : l === 'missed' ? 'Marked as missed. Follow the leaflet in your pack or ask a pharmacist' : `Due ${clock(r.pillTime)}`}</span></span><button class="btn" data-act="pill">${l === 'taken' ? 'Undo' : 'Taken'}</button></section>`;
+}
 
 /* ---------- Settings ---------- */
 function viewSettings() {
@@ -385,12 +510,14 @@ function viewSettings() {
   ${f('contraception', 'Contraception', '', `<select>${opts(CONTRA, p.contraception)}</select>`)}${f('typicalCycle', 'Usual cycle length, days', 'Optional. Your logs take over as they build up', `<input type="number" inputmode="numeric" min="15" max="90" value="${esc(p.typicalCycle)}">`)}
   ${young(p) || p.goal === 'conceive' ? '' : `<label class="tog"><input type="checkbox" data-prof="showFertility" ${p.showFertility ? 'checked' : ''}><span>Show likely fertile days</span></label>`}
   ${young(p) || E.activePregnancy(p) ? '' : '<button class="btn wide" data-act="startpreg">I’m pregnant</button>'}<button class="btn wide" data-act="addprofile">Add a family member</button>${state.profiles.length > 1 ? `<button class="btn wide bad" data-act="delprofile">Delete ${esc(p.name)}’s profile</button>` : ''}<p class="small soft">Anyone who opens Fern on this device can see every profile.</p>`)}
-  ${card('Privacy and backup', `<p>Your data stays on this device. Fern has no accounts, ads or trackers. ${sharing ? 'The one exception is partner sharing: if you turn it on, only what you tick is sent, encrypted so the relay cannot read it.' : 'Nothing you log is sent anywhere.'}</p>
+  ${remindCard(p)}
+  ${card('Look', `<label class="f">Colours<select data-theme-pick>${opts([['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match my phone']], theme())}</select></label>`)}
+  ${card('Privacy and backup', `<p>Your data stays on this device. Fern has no accounts, ads or trackers. ${sharing ? 'There are two exceptions, both off until you turn them on. Partner sharing sends only what you tick. Fern notifications send your phone’s notification address and reminder times. The contents of both are encrypted, so the relay cannot read them.' : 'Nothing you log is sent anywhere.'}</p>
   <button class="btn wide" data-act="${S.isLocked() ? 'unlockoff' : 'lockon'}">${S.isLocked() ? 'Turn off passcode' : 'Set a passcode'}</button><button class="btn wide" data-act="export">Save a backup</button><button class="btn wide" data-act="import">Restore a backup</button><input id="file" type="file" accept=".json,application/json" hidden><button class="btn wide bad" data-act="wipe">Delete everything</button>`)}
   ${card('How Fern works', `<p>Fern estimates when you will ovulate from your cycle history, then narrows it using any signs you log. Chances for each day come from published studies of healthy women, so they are averages, not a personal test result.</p><p><strong>Fern is not a medical device, not contraception and not a substitute for a doctor.</strong></p>
   <details><summary>Sources</summary><ul class="small"><li><a href="https://doi.org/10.1056/NEJM199512073332301" rel="noreferrer">Chance of conception by day, Wilcox 1995</a></li><li><a href="https://doi.org/10.1136/bmj.321.7271.1259" rel="noreferrer">How unpredictable fertile days are, Wilcox 2000</a></li><li><a href="https://doi.org/10.1038/s41746-019-0152-7" rel="noreferrer">612,613 real cycles, Bull 2019</a></li><li><a href="https://doi.org/10.1093/humrep/17.5.1399" rel="noreferrer">Fertility and age, Dunson 2002</a></li><li><a href="https://www.asrm.org/practice-guidance/practice-committee-documents/optimizing-natural-fertility-a-committee-opinion-2021" rel="noreferrer">Trying to conceive, ASRM</a></li><li><a href="https://www.healthdirect.gov.au/menstruation" rel="noreferrer">When to see a doctor, healthdirect</a></li><li><a href="https://www.pregnancybirthbaby.org.au/" rel="noreferrer">Pregnancy, Birth and Baby</a></li></ul></details>`)}`;
 }
-const onboard = extra => `<h1>${extra ? 'Add a family member' : 'Welcome to Fern'}</h1><p class="soft">${extra ? '' : `Track periods, symptoms, fertility and pregnancy. Your data stays on this device${sharing ? ' unless you choose to share' : ''}.`}</p>
+const onboard = extra => `${extra ? '' : art('garden')}<h1>${extra ? 'Add a family member' : 'Welcome to Fern'}</h1><p class="soft">${extra ? '' : `Track periods, symptoms, fertility and pregnancy. Your data stays on this device${sharing ? ' unless you choose to share' : ''}.`}</p>
   <form data-form="new"><label class="f">Name<input name="name" required maxlength="40" autocomplete="off"></label><label class="f">Birth year<small>Optional. Improves the estimates</small><input name="birthYear" type="number" inputmode="numeric" min="1950" max="2020"></label>
   <label class="f">I want to<select name="goal">${opts(GOALS)}</select></label><label class="f">Contraception<select name="contraception">${opts(CONTRA)}</select></label>
   <label class="f">First day of last period<small>Leave blank if you are not sure</small><input name="start" type="date" max="${today()}"></label><label class="f">Last day of that period<small>Optional</small><input name="end" type="date" max="${today()}"></label>
@@ -406,7 +533,7 @@ function fillPeriod(p, a, b) {
 const ICON = { today: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', calendar: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/>', insights: '<path d="M5 20V11M12 20V4M19 20v-6"/>', partner: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 20c0-6 10-6 10 0M13 15c3-2 8 0 8 5"/>', settings: '<path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="8.5" cy="17" r="2.3"/>' };
 const VIEWS = { today: viewToday, calendar: viewCalendar, insights: viewInsights, ...(sharing && { partner: viewPartner }), settings: viewSettings };
 function render(top) {
-  const nav = $('#tabs'); nav.hidden = true;
+  const nav = $('#tabs'); nav.hidden = true; app.classList.toggle('anim', !!top);
   if (!unlocked) { app.innerHTML = `<h1>Fern is locked</h1><form data-form="unlock"><label class="f">Passcode<input name="pass" type="password" autocomplete="current-password" required></label><button class="btn pri wide">Unlock</button></form><button class="link bad" data-act="wipe">Forgot it? Delete everything and start again</button>`; return; }
   if (incoming) { app.innerHTML = incomingHTML(); return; }
   if (viewing) { app.innerHTML = `<button class="link" data-act="endview">‹ Back</button>${viewing.preview ? '<p class="note">Preview. This is exactly what your partner would see.</p>' : ''}${partnerHTML(viewing.o)}`; scrollTo(0, 0); return; }
@@ -421,10 +548,19 @@ function readHash() { const h = location.hash; if (sharing && h.startsWith('#s='
 
 const pregForm = x => `<form data-form="preg"><label class="f">First day of last period<input name="lmp" type="date" required max="${today()}" value="${esc(x.lmp)}"></label><label class="f">Due date from a scan or doctor<small>Optional. More accurate than your last period</small><input name="due" type="date" value="${esc(x.due)}"></label><button class="btn pri wide">Save</button></form>`;
 const ACT = {
-  tab: b => { tab = b.dataset.tab; viewing = null; editing = null; render(true); app.focus({ preventScroll: true }); }, log: b => openLog(b.dataset.date), close: () => closeSheet(),
+  tab: b => { tab = b.dataset.tab; if (tab === 'partner') refresh(); viewing = null; editing = null; render(true); app.focus({ preventScroll: true }); }, log: b => openLog(b.dataset.date), close: () => closeSheet(),
   month: b => { const [y, m] = month.split('-').map(Number); month = new Date(Date.UTC(y, m - 1 + +b.dataset.by, 1)).toISOString().slice(0, 7); render(); $(`[data-act=month][data-by="${b.dataset.by}"]`).focus(); },
   pweek: b => { const d = document.createElement('div'); d.innerHTML = weekCard(+b.dataset.w, +b.dataset.now); $('#week').replaceWith(d.firstChild); $(`#week [aria-label="${b.getAttribute('aria-label')}"]`).focus(); },
   symcheck: () => symList(), symtopic: b => symTopic(b.dataset.id),
+  article: b => openArticle(b.dataset.id),
+  remind: () => openRemind(), recal: () => makeCalendar(P(), true),
+  pill: () => { const y = scrollY; setLog(today(), 'pill', P().logs[today()]?.pill === 'taken' ? undefined : 'taken'); render(); scrollTo(0, y); },
+  testpush: async b => { const q = state.push; b.disabled = true; b.textContent = 'Sending'; let ok = false;
+    try { const to = await R.address(q), at = Math.floor(Date.now() / 1000) * 1000; if (to) { const s = await L.schedule(q, await R.seal(q, to, [[at, 'This is a test. Reminders are working.'], ...R.plan(state.profiles)])); q.last = R.plan(state.profiles); q.to = to.endpoint; ok = s[at] >= 200 && s[at] < 300; save(); } } catch { /* reported below */ }
+    b.disabled = false; b.textContent = 'Send a test'; toast(ok ? 'Test sent. It should arrive in a few seconds.' : 'The test could not be sent. Check your connection and try again.'); },
+  water: b => { const v = Math.min(30, Math.max(0, (P().logs[sheetDate]?.water || 0) + +b.dataset.by)); setLog(sheetDate, 'water', v || undefined); $('#water').textContent = v; },
+  quiz: async b => { const { q, v, side } = b.dataset, y = scrollY; if (side === 'mine') (P().quiz ||= {})[q] = +v; else { const g = viewing.o; g.reply ||= await L.createReply(g.live); (g.mine ||= {})[q] = +v; } save(); render(); scrollTo(0, y); refresh(); },
+  quizclear: b => { const y = scrollY; delete (b.dataset.side === 'mine' ? P().quiz : viewing.o.mine)[b.dataset.q]; save(); render(); scrollTo(0, y); },
   calview: b => { year = !!b.dataset.year; editing = null; render(true); $(`.seg [aria-pressed=true]`)?.focus(); }, gomonth: b => { month = b.dataset.m; year = false; render(true); },
   bleedtoday: () => { setLog(today(), 'flow', 'bleed'); render(true); toast('Period logged for today.'); },
   // `editing` remembers each day's flow, so clearing a day by mistake and tapping it again brings it back.
@@ -446,7 +582,7 @@ const ACT = {
   stopshare: () => { if (confirm('Stop sharing? Your partner’s view will be removed the next time their Fern connects.')) { endShare(P()); save(); render(); sync(); } },
   sendlink: async () => { if (navigator.share) try { return await navigator.share({ title: 'Fern', url: linkOut }); } catch (e) { if (e.name === 'AbortError') return; } try { await navigator.clipboard.writeText(linkOut); toast('Link copied.'); } catch { toast('Could not copy the link.'); } },
   paste: () => { if (!takeLink($('#paste').value)) toast('That does not look like a full Fern link.'); }, cancelin: () => { incoming = null; render(); },
-  viewgot: b => { viewing = { o: state.received[b.dataset.i] }; render(); refresh(); }, delgot: b => { state.received.splice(b.dataset.i, 1); save(); render(); }, endview: () => { viewing = null; render(); },
+  viewgot: b => { viewing = { o: state.received[b.dataset.i] }; render(); refresh(); }, delgot: b => { endReply(state.received.splice(b.dataset.i, 1)[0]); save(); render(); }, endview: () => { viewing = null; render(); },
   partneronly: () => { state.partnerOnly = true; save(); render(); }, partneroff: () => { state.partnerOnly = false; save(); render(); },
   addprofile: () => { app.innerHTML = onboard(true); $('#tabs').hidden = true; scrollTo(0, 0); },
   delprofile: () => { const p = P(); if (confirm(`Delete ${p.name}’s profile and all its logs? This cannot be undone.`)) { endShare(p); state.profiles = state.profiles.filter(x => x !== p); state.active = state.profiles[0].id; save(); render(true); } },
@@ -455,9 +591,9 @@ const ACT = {
   export: () => dialog('Save a backup', '<form data-form="backup"><p>The file is encrypted with a password you choose. Keep it somewhere safe, such as your own cloud drive.</p><label class="f">Backup password<small>At least 8 characters. You need it to restore</small><input name="pass" type="password" minlength="8" required autocomplete="new-password"></label><button class="btn pri wide">Create backup file</button></form>'),
   import: () => $('#file').click(),
   wipe: async () => { if (!confirm('Delete all Fern data on this device? This cannot be undone.')) return;
-    if (state) { state.profiles.forEach(endShare); await sync(); if (state.stops?.length && !confirm('Fern is offline, so your partner link could not be removed. Delete anyway? The partner copy would expire after 90 days without updates.')) { await S.save(state); return render(); } }
+    if (state) { state.profiles.forEach(p => { endShare(p); delete p.remind; }); (state.received || []).splice(0).forEach(endReply); await sync(); await sync(); if (state.stops?.length && !confirm('Fern is offline, so its encrypted copies on the relay could not be removed. Delete anyway? They would expire after 90 days without updates.')) { await S.save(state); return render(); } }
     else if (sharing && !confirm('If you were sharing with a partner, that link cannot be removed while Fern is locked. It expires after 90 days without updates. Continue?')) return;
-    await S.wipe(); location.reload(); }
+    await R.forget(); await S.wipe(); localStorage.removeItem('fern-theme'); location.reload(); }
 };
 document.addEventListener('click', async e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) { try { await ACT[b.dataset.act](b); } catch (err) { console.error(err); toast('Something went wrong. Please try again.'); } } else if (e.target === sheet) closeSheet(); });
 // Clean up at once: the browser's own close event arrives late and could wipe a dialog opened straight after.
@@ -470,12 +606,17 @@ function cleanState(o) {
   const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : undefined, num = (v, a, b) => +v >= a && +v <= b ? +v : undefined, one = (v, l) => l.includes(v) ? v : undefined, arr = v => Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, 60).map(x => x.slice(0, 40)) : undefined, dt = v => typeof v === 'string' && isDate(v) ? v : undefined;
   const live = x => x && /^[\w-]{22}$/.test(x.id) && /^[\w-]{43}$/.test(x.token) && /^[A-Z0-9-]{14}$/.test(x.code) && /^[\w-]{22}$/.test(x.salt) ? { id: x.id, token: x.token, code: x.code, salt: x.salt } : undefined;
   const pack = x => Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined));
-  const profiles = o.profiles.slice(0, 20).map(p => pack({ id: /^[\w-]{1,40}$/.test(p.id) ? p.id : uid(), name: str(p.name, 40) || 'Me', birthYear: num(p.birthYear, 1950, 2020), goal: one(p.goal, ['track', 'conceive']) || 'track', contraception: one(p.contraception, CONTRA.map(c => c[0])) || 'none', typicalCycle: num(p.typicalCycle, 15, 90), tryingSince: dt(p.tryingSince), showFertility: !!p.showFertility, custom: arr(p.custom), helps: str(p.helps, 500), live: live(p.live), share: Object.fromEntries(SHARE.map(([k]) => [k, !!p.share?.[k]])),
+  const profiles = o.profiles.slice(0, 20).map(p => pack({ id: /^[\w-]{1,40}$/.test(p.id) ? p.id : uid(), name: str(p.name, 40) || 'Me', birthYear: num(p.birthYear, 1950, 2020), goal: one(p.goal, GOALS.map(g => g[0])) || 'track', contraception: one(p.contraception, CONTRA.map(c => c[0])) || 'none', typicalCycle: num(p.typicalCycle, 15, 90), tryingSince: dt(p.tryingSince), showFertility: !!p.showFertility, custom: arr(p.custom), helps: str(p.helps, 500), remind: p.remind && { ...cleanRemind(p.remind), ...(p.remind.by === 'push' && { by: 'off' }) }, live: live(p.live), quiz: p.quiz ? cleanQuiz(p.quiz) : undefined, share: Object.fromEntries(SHARE.map(([k]) => [k, !!p.share?.[k]])),
     pregnancies: (Array.isArray(p.pregnancies) ? p.pregnancies : []).filter(x => dt(x?.lmp)).map(x => pack({ lmp: x.lmp, due: dt(x.due), ended: dt(x.ended), outcome: one(x.outcome, ['born', 'ended']) })),
-    logs: Object.fromEntries(Object.entries(p.logs || {}).filter(([d, l]) => isDate(d) && l).map(([d, l]) => [d, pack({ flow: one(l.flow, FLOW.map(f => f[0])), symptoms: arr(l.symptoms), mood: arr(l.mood), factors: arr(l.factors), pain: one(l.pain, [...Array(11).keys()].map(String)), sex: one(l.sex, ['protected', 'unprotected']), lh: one(l.lh, ['negative', 'positive']), mucus: one(l.mucus, ['dry', 'sticky', 'creamy', 'eggwhite']), temp: num(l.temp, 34, 42), ovulation: one(l.ovulation, ['yes']), ptest: one(l.ptest, ['negative', 'positive']), meds: str(l.meds, 200), notes: str(l.notes, 2000), u: num(l.u, 0, 1e14) })])) }));
-  return { v: 1, profiles, active: profiles.some(p => p.id === o.active) ? o.active : profiles[0]?.id, partnerOnly: !!o.partnerOnly, received: (Array.isArray(o.received) ? o.received : []).flatMap(r => { try { return /^[\w-]{22}$/.test(r.live?.id) && /^[A-Z0-9-]{14}$/.test(r.live?.code) ? [{ ...cleanShare(r), live: { id: r.live.id, code: r.live.code } }] : []; } catch { return []; } }) };
+    logs: Object.fromEntries(Object.entries(p.logs || {}).filter(([d, l]) => isDate(d) && l).map(([d, l]) => [d, pack({ flow: one(l.flow, FLOW.map(f => f[0])), symptoms: arr(l.symptoms), mood: arr(l.mood), factors: arr(l.factors), pain: one(l.pain, [...Array(11).keys()].map(String)), sex: one(l.sex, ['protected', 'unprotected']), lh: one(l.lh, ['negative', 'positive']), mucus: one(l.mucus, ['dry', 'sticky', 'creamy', 'eggwhite']), temp: num(l.temp, 34, 42), weight: num(l.weight, 30, 300), sleep: num(l.sleep, 0, 24), water: num(l.water, 0, 30), energy: one(l.energy, ENERGY.map(x => x[0])), ovulation: one(l.ovulation, ['yes']), ptest: one(l.ptest, ['negative', 'positive']), pill: one(l.pill, ['taken', 'missed']), meds: str(l.meds, 200), notes: str(l.notes, 2000), u: num(l.u, 0, 1e14) })])) }));
+  return { v: 1, profiles, active: profiles.some(p => p.id === o.active) ? o.active : profiles[0]?.id, partnerOnly: !!o.partnerOnly, received: (Array.isArray(o.received) ? o.received : []).flatMap(r => { try { return /^[\w-]{22}$/.test(r.live?.id) && /^[A-Z0-9-]{14}$/.test(r.live?.code) ? [{ ...cleanShare(r), live: { id: r.live.id, code: r.live.code }, ...(live({ ...r.reply }) && r.mine && { mine: cleanQuiz(r.mine), reply: live(r.reply) }) }] : []; } catch { return []; } }) };
 }
 const FORM = {
+  remind: async d => { const p = P(), r = cleanRemind({ ...d, check: 'check' in d, period: 'period' in d, pill: 'pill' in d, details: 'details' in d });
+    if (r.by !== 'off' && !r.check && !r.period && !r.pill) return toast('Choose at least one reminder.'); if (r.by !== 'off' && r.pill && r.pack !== 'daily' && !r.packStart) return toast('Add the first day of your current pack.');
+    if (r.by === 'push') { if (await Notification.requestPermission() !== 'granted') return toast('Notifications are blocked. Allow them for Fern in your phone settings.'); state.push ||= await R.create(); }
+    p.remind = r; await save(); closeSheet(); if (r.by === 'cal') { await sync(); return makeCalendar(p); }
+    await sync(); if (tab === 'settings') render(); toast(r.by === 'off' ? 'Reminders are off.' : state.push?.err === 'perm' ? 'This device did not allow notifications.' : state.push?.err ? 'Saved. Reminders start once you are online.' : 'Reminders are on.'); },
   new: d => { const p = { id: uid(), name: d.name.trim() || 'Me', goal: d.goal, contraception: d.contraception, logs: {}, pregnancies: [], share: { next: true, phase: true } }; if (d.birthYear) p.birthYear = +d.birthYear; if (d.typicalCycle) p.typicalCycle = +d.typicalCycle; if (young(p)) p.goal = 'track';
     if (d.end && !d.start) return toast('Add the first day of that period too.'); if (d.start) { const bad = fillPeriod(p, d.start, d.end); if (bad) return toast(bad); }
     state.profiles.push(p); state.active = p.id; tab = 'today'; save(); navigator.storage?.persist?.(); render(true); },
@@ -484,26 +625,26 @@ const FORM = {
   code: async (d, f) => { const b = f.querySelector('button'), id = incoming, code = S.cleanCode(d.code); b.textContent = 'Opening'; let o;
     try { const raw = await L.pull(id, code); if (!raw) { b.textContent = 'Open'; return toast('This link is no longer shared. Ask them for a new one.'); } o = { ...cleanShare(raw), live: { id, code } }; }
     catch (e) { b.textContent = 'Open'; return toast(e.message === 'code' ? 'That code does not match this link.' : 'Could not connect. Check your internet and try again.'); }
-    state.received = [...(state.received || []).filter(x => x.id !== o.id), o]; if (!state.profiles.length) state.partnerOnly = true; incoming = null; viewing = { o }; save(); render(); },
+    (state.received || []).filter(x => x.id === o.id).forEach(endReply); state.received = [...(state.received || []).filter(x => x.id !== o.id), o]; if (!state.profiles.length) state.partnerOnly = true; incoming = null; viewing = { o }; save(); render(); },
   unlock: async (d, f) => { const b = f.querySelector('button'); b.textContent = 'Unlocking'; try { state = await S.unlock(lockedText, d.pass); unlocked = true; } catch { b.textContent = 'Unlock'; return toast('Wrong passcode.'); } render(); readHash(); sync(); refresh(); }, 
   lock: async d => { if (d.a !== d.b) return toast('The passcodes do not match.'); await S.setLock(d.a); await save(); closeSheet(); toast('Passcode is on.'); },
   backup: async d => { const salt = S.newSalt(), txt = JSON.stringify({ fern: 1, enc: await S.seal(state, await S.derive(d.pass, salt), salt) }), file = new File([txt], `fern-backup-${today()}.json`, { type: 'application/json' });
-    if (navigator.canShare?.({ files: [file] }) && matchMedia('(pointer:coarse)').matches) try { await navigator.share({ files: [file] }); } catch { return toast('Backup not saved.'); }
-    else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
+    if (!await giveFile(file)) return toast('Backup not saved.');
     state.backedUp = Date.now(); save(); closeSheet(); toast('Backup created.'); },
-  restore: async (d, f) => { let s; try { s = cleanState((await S.open(f.dataset.enc, d.pass)).obj); } catch { return toast('Wrong password, or the file is damaged.'); } if (state.profiles.length && !confirm('Replace everything on this device with the backup?')) return; const keep = new Set(s.profiles.map(p => p.live?.id)), old = [...(state.stops || []), ...state.profiles.filter(p => p.live && !keep.has(p.live.id)).map(p => ({ id: p.live.id, token: p.live.token }))]; state = s; state.stops = old; state.backedUp = Date.now(); await save(); tab = 'today'; closeSheet(); toast('Backup restored.'); }
+  restore: async (d, f) => { let s; try { s = cleanState((await S.open(f.dataset.enc, d.pass)).obj); } catch { return toast('Wrong password, or the file is damaged.'); } if (state.profiles.length && !confirm('Replace everything on this device with the backup?')) return; const keep = new Set(s.profiles.map(p => p.live?.id)), old = [...(state.stops || []), ...state.profiles.filter(p => p.live && !keep.has(p.live.id)).map(p => ({ id: p.live.id, token: p.live.token })), ...(state.push ? [{ id: state.push.id, token: state.push.token, kind: 'r' }] : [])], pushed = state.profiles.some(p => p.remind?.by === 'push'); if (state.push) R.forget(); state = s; state.stops = old; state.backedUp = Date.now(); await save(); tab = 'today'; closeSheet(); toast(pushed ? 'Backup restored. Set up reminders again in Settings.' : 'Backup restored.'); }
 };
 document.addEventListener('input', e => { if (e.target.id !== 'custom') return; const q = e.target.value.trim().toLowerCase(); let any = false;
-  document.querySelectorAll('#syms section').forEach(s => { let n = 0; s.querySelectorAll('.chip').forEach(c => { c.hidden = !c.textContent.toLowerCase().includes(q); n += !c.hidden; }); s.hidden = !n; any ||= n > 0; }); $('#nosym').hidden = any; });
+  document.querySelectorAll('#syms details').forEach(s => { s.dataset.was ??= s.open ? 1 : 0; let n = 0; s.querySelectorAll('.chip').forEach(c => { c.hidden = !c.textContent.toLowerCase().includes(q); n += !c.hidden; }); s.hidden = !n; s.open = q ? n > 0 : s.dataset.was === '1'; any ||= n > 0; }); $('#nosym').hidden = any; });
 document.addEventListener('keydown', e => { if (e.target.id === 'custom' && e.key === 'Enter') { e.preventDefault(); ACT.addsym(); } });
 document.addEventListener('submit', async e => { e.preventDefault(); try { await FORM[e.target.dataset.form](Object.fromEntries(new FormData(e.target)), e.target); } catch (err) { console.error(err); toast('Something went wrong. Please try again.'); } });
 document.addEventListener('change', async e => {
   const t = e.target, p = state?.profiles.length ? P() : null;
   if (t.id === 'file' && t.files[0]) { try { const j = JSON.parse(await t.files[0].text()); if (j.fern !== 1 || typeof j.enc !== 'string') throw 0; dialog('Restore a backup', `<form data-form="restore" data-enc="${esc(j.enc)}"><label class="f">Backup password<input name="pass" type="password" required autocomplete="off"></label><button class="btn pri wide">Restore</button></form>`); } catch { toast('That is not a Fern backup.'); } t.value = ''; }
+  else if (t.dataset.themePick !== undefined) { localStorage.setItem('fern-theme', t.value); theme(); }
   else if (t.dataset.switch !== undefined) { state.active = t.value; save(); render(); }
   else if (t.dataset.sym) { const r = $('#symres'), lv = Math.max(0, ...[...sheet.querySelectorAll('[data-sym]:checked')].map(x => +x.dataset.sym)); r.innerHTML = symResult(CHECKS.find(c => c.id === r.dataset.id), lv); if (lv > 1 && t.checked) r.scrollIntoView({ block: 'nearest' }); }
   else if (t.dataset.share) { (p.share ||= {})[t.dataset.share] = t.checked; save(); }
-  else if (t.dataset.in) { if (t.dataset.in === 'temp' && t.value && !t.checkValidity()) return toast('Enter a temperature between 34 and 42 °C.'); setLog(sheetDate, t.dataset.in, t.dataset.in === 'temp' && t.value ? +t.value : t.value.trim()); }
+  else if (t.dataset.in) { const k = t.dataset.in, m = LIMITS[k]; if (m && (t.validity.badInput || t.value && !(+t.value >= m[0] && +t.value <= m[1]))) return toast(`Enter ${m[2]}.`); setLog(sheetDate, k, m && t.value ? +t.value : t.value.trim()); }
   else if (t.dataset.prof) { const k = t.dataset.prof; if (!t.checkValidity()) return toast('Please check that value.'); const v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (t.value ? +t.value : undefined) : t.value; if (k === 'name' && !v.trim()) return; p[k] = v; if (young(p)) { p.goal = 'track'; p.showFertility = false; endShare(p); } save(); if (tab === 'settings') render(); }
 });
 addEventListener('hashchange', () => { if (unlocked) readHash(); });
@@ -517,6 +658,6 @@ document.addEventListener('visibilitychange', () => {
 (async () => {
   try { const r = await S.load(); if (r?.enc) lockedText = r.enc; else { state = r?.plain || { v: 1, profiles: [], received: [] }; unlocked = true; } }
   catch { app.innerHTML = '<h1>Fern cannot save here</h1><p>Your browser is blocking storage, which can happen in private browsing. Open Fern in a normal window.</p>'; return; }
-  render(); if (unlocked) { readHash(); sync(); refresh(); }
+  render(true); if (unlocked) { readHash(); sync(); refresh(); }
   navigator.serviceWorker?.register('sw.js').catch(() => {});
 })();

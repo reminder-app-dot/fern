@@ -149,6 +149,16 @@ export function phase(p, f, todayIso) {
   return f.window && t < f.window.lo ? 'Before ovulation' : 'After ovulation';
 }
 
+/** STRAW+10 bleeding pattern: cycle lengths 7+ days apart, more than once in ten cycles, then a gap of 60+ days, then 12 months. */
+export function menopauseStage(p, todayIso) {
+  const c = cycles(p); if (paused(p) || activePregnancy(p) || !c.current) return null;
+  const gap = toN(todayIso) - c.current.start, xs = c.done.filter(x => !x.pregnant).slice(-10).map(x => x.len);
+  if (gap >= 365) return 'post';
+  if (gap >= 60 || xs.some(x => x >= 60)) return 'late';
+  if (xs.length < 3) return 'few';
+  return xs.slice(1).filter((x, i) => Math.abs(x - xs[i]) >= 7).length >= 2 ? 'early' : 'none';
+}
+
 /** Best estimate of ovulation in a finished cycle: logged signs if any, else counted back from the next period. */
 export function pastOvulation(p, c) {
   const end = c.start + c.len, ev = evidence(p, c.start, end - 1);
@@ -178,7 +188,9 @@ export function checks(p, todayIso) {
   if (c.between.some(e => today - e.start < 100)) add('between', 'You logged bleeding between periods.', 'healthdirect');
   if (Object.entries(p.logs).some(([d, l]) => today - toN(d) < 100 && today >= toN(d) && l.symptoms?.includes('Bleeding after sex')))
     add('aftersex', 'You logged bleeding after sex.', 'healthdirect');
-  if (!paused(p)) {
+  if (p.goal === 'peri' && !paused(p) && c.done.some(x => !x.pregnant && x.len >= 365 && today - x.start - x.len < 200)) add('post', 'You logged bleeding after 12 months without a period.', 'healthdirect');
+  // Changing cycles are expected in perimenopause, so these prompts would only repeat that.
+  if (!paused(p) && p.goal !== 'peri') {
     const xs = c.done.filter(x => x.usable).slice(-6).map(x => x.len);
     if (xs.some(x => x < 21)) add('short', 'A cycle was shorter than 3 weeks.', 'healthdirect');
     if (xs.some(x => x > 60)) add('far', 'Periods were more than 2 months apart.', 'healthdirect');
