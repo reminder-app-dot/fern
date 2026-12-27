@@ -1,0 +1,60 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import * as E from './engine.js';
+const mk = (starts, extra = {}, len = 5) => { const logs = {}; for (const s of starts) for (let i = 0; i < len; i++) logs[E.toISO(E.toN(s) + i)] = { flow: 'medium' }; return { logs, ...extra }; };
+const every = (first, lens) => { let n = E.toN(first); return [first, ...lens.map(l => E.toISO(n += l))]; };
+const peak = f => Math.max(...f.days.map(d => d.chance));
+
+test('population peak is near the published 9.7% (2015 benchmark, doi 10.1016/j.contraception.2015.01.002)', () => {
+  const v = peak(E.forecast(mk(['2026-01-01']), '2026-01-06')); console.log('population peak', v.toFixed(3)); assert.ok(v > .07 && v < .13);
+});
+test('population: every day 6-21 has a real chance of being fertile (Wilcox 2000: at least 10%)', () => {
+  const f = E.forecast(mk(['2026-01-01']), '2026-01-01'); console.log('days 6-21', f.days.slice(5, 21).map(d => d.fertile.toFixed(2)).join(' '));
+  assert.ok(f.days.slice(7, 20).every(d => d.fertile >= .1));
+});
+test('regular logs narrow the range; irregular logs widen it', () => {
+  const w = l => { const f = E.forecast(mk(every('2026-01-01', l)), E.toISO(E.toN('2026-01-01') + l.reduce((a, b) => a + b) + 3)); return f.next.hi - f.next.lo; };
+  assert.ok(w([28, 28, 29, 28, 28, 28]) < w([24, 38, 27, 41, 30, 25]));
+});
+test('ovulation test sharpens the estimate', () => {
+  const p = mk(every('2026-01-01', [28, 28, 28])), s = E.toN('2026-01-01') + 84, t = E.toISO(s + 13), a = E.forecast(p, t);
+  p.logs[t] = { lh: 'positive' }; const b = E.forecast(p, t);
+  assert.ok(peak(b) > peak(a)); assert.ok(Math.abs(b.ovulation.mid - (s + 14)) <= 1); assert.ok(b.today.chance > .2 && peak(b) <= .33);
+});
+test('temperature shift found', () => {
+  const p = mk(['2026-01-01']), s = E.toN('2026-01-01');
+  for (let i = 6; i < 20; i++) p.logs[E.toISO(s + i)] = { temp: i < 15 ? 36.4 : 36.7 };
+  assert.equal(E.tempShift(p.logs, s, s + 19), s + 14);
+});
+test('probabilities sum to one, chance never above 0.33', () => {
+  const f = E.forecast(mk(['2026-01-01']), '2026-01-20'); assert.ok(Math.abs([...f.ov.values()].reduce((a, b) => a + b) - 1) < 1e-9); assert.ok(peak(f) <= .33);
+});
+test('very late: no invented forecast', () => assert.equal(E.forecast(mk(['2026-01-01']), '2026-03-20').overdue, true));
+test('future or paused: null', () => {
+  assert.equal(E.forecast(mk(['2026-01-01'], { contraception: 'hormonal' }), '2026-01-05'), null); assert.equal(E.forecast({ logs: {} }, '2026-01-05'), null);
+});
+test('mid-cycle bleed is flagged, not a new cycle', () => {
+  const p = mk(['2026-01-01']); p.logs['2026-01-14'] = { flow: 'light' }; const c = E.cycles(p);
+  assert.equal(c.periods.length, 1); assert.ok(E.checks(p, '2026-01-20').some(x => x.id === 'between'));
+});
+test('spotting does not start a period', () => assert.equal(E.cycles({ logs: { '2026-01-01': { flow: 'spotting' } } }).periods.length, 0));
+test('repeated sex never exceeds the 37% ceiling', () => {
+  const p = mk(['2026-01-01']); for (let i = 8; i < 20; i++) p.logs[E.toISO(E.toN('2026-01-01') + i)] = { sex: 'unprotected' };
+  const c = E.cycleChance(p, E.forecast(p, '2026-01-21')); assert.ok(c > .1 && c <= .37);
+});
+test('pregnancy dating: 40 weeks from LMP, longer cycle later, scan wins; pregnancy cycles excluded', () => {
+  const p = { logs: {}, pregnancies: [{ lmp: '2026-01-01' }] };
+  assert.equal(E.toISO(E.pregnancy(p, '2026-01-01').due), '2026-10-08'); p.typicalCycle = 32;
+  assert.equal(E.toISO(E.pregnancy(p, '2026-01-01').due), '2026-10-12'); p.pregnancies[0].due = '2026-10-05';
+  const x = E.pregnancy(p, '2026-10-05'); assert.equal(E.toISO(x.due), '2026-10-05'); assert.deepEqual([x.week, x.day], [40, 0]);
+  const q = mk(['2026-01-01', '2026-03-10'], { pregnancies: [{ lmp: '2026-01-01', ended: '2026-02-10' }] }); assert.equal(E.cycles(q).done[0].usable, false);
+});
+test('after a pregnancy ends, wait for the next period before predicting', () => {
+  const p = mk(['2026-01-01'], { pregnancies: [{ lmp: '2026-01-01', ended: '2026-02-20' }] });
+  assert.equal(E.forecast(p, '2026-02-21'), null); assert.ok(E.awaitingPeriod(p));
+  for (let i = 0; i < 4; i++) p.logs[E.toISO(E.toN('2026-03-25') + i)] = { flow: 'medium' };
+  assert.ok(E.forecast(p, '2026-03-30').next);
+});
+test('checks: long period and trying at 35+', () => {
+  assert.ok(E.checks(mk(['2026-01-01'], {}, 10), '2026-01-12').some(x => x.id === 'long'));
+  assert.ok(E.checks({ logs: {}, birthYear: 1989, goal: 'conceive', tryingSince: '2026-01-01' }, '2026-08-01').some(x => x.id === 'trying'));
+});
