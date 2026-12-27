@@ -1,6 +1,7 @@
 import * as E from './engine.js';
 import * as S from './store.js';
 import * as L from './live.js';
+import { WEEKS, FACTS, CHECKS } from './care.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), sheet = $('#sheet');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -12,7 +13,7 @@ const pct = x => x < 0.01 ? 'under 1%' : `${Math.round(x * 100)}%`;
 const uid = () => crypto.randomUUID();
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-let state = null, tab = 'today', month = null, sheetDate = null, unlocked = false, incoming = null, viewing = null, lockedText = null, hiddenAt = 0;
+let state = null, tab = 'today', month = null, sheetDate = null, unlocked = false, incoming = null, viewing = null, year = false, editing = null, lockedText = null, hiddenAt = 0;
 const P = () => state.profiles.find(p => p.id === state.active) || state.profiles[0];
 const save = () => { queueSync(); return S.save(state).catch(() => toast('Could not save. Your phone may be out of space.')); };
 // A popover sits above open dialogs, so errors inside them stay visible.
@@ -22,7 +23,11 @@ const sharing = !!L.RELAY; // off if no relay address is set in live.js
 const showFertility = p => !young(p) && (p.goal === 'conceive' || p.showFertility);
 
 const FLOW = [['spotting', 'Spotting'], ['light', 'Light'], ['medium', 'Medium'], ['heavy', 'Heavy'], ['bleed', 'Not sure']];
-const SYMPTOMS = ['Cramps', 'Headache', 'Bloating', 'Tender breasts', 'Back pain', 'Tired', 'Nausea', 'Acne', 'Cravings', 'Trouble sleeping', 'Pelvic pain', 'Dizziness', 'Bleeding after sex'];
+const GROUPS = [['Pain', ['Cramps', 'Headache', 'Back pain', 'Pelvic pain', 'Tender breasts', 'Joint pain']], ['Tummy', ['Bloating', 'Nausea', 'Constipation', 'Diarrhoea', 'Cravings']], ['Energy and sleep', ['Tired', 'Trouble sleeping', 'Dizziness', 'Hot flushes', 'Night sweats']], ['Skin and intimate health', ['Acne', 'Itching', 'Unusual discharge', 'Dryness', 'Bleeding after sex', 'Higher sex drive', 'Lower sex drive']]];
+const SYMPTOMS = GROUPS.flatMap(g => g[1]);
+const ADULT = ['Bleeding after sex', 'Higher sex drive', 'Lower sex drive'];
+// Never sent to a partner, even when "How I feel" is ticked.
+const PRIVATE = [...ADULT, 'Itching', 'Unusual discharge', 'Dryness'];
 const MOODS = ['Calm', 'Happy', 'Energetic', 'Sensitive', 'Irritable', 'Anxious', 'Low'];
 const FACTORS = ['Stress', 'Illness', 'Travel', 'Poor sleep', 'Hard exercise', 'New medication'];
 const GOALS = [['track', 'Track my cycle'], ['conceive', 'Try for a baby']];
@@ -31,6 +36,41 @@ const opts = (list, v) => list.map(([k, t]) => `<option value="${k}" ${k === v ?
 const card = (h, body) => `<section class="card">${h ? `<h2>${h}</h2>` : ''}${body}</section>`;
 
 /* ---------- Today ---------- */
+const arc = (a, b, r = 92) => { const q = x => { const t = (8 + x * 344 - 90) * Math.PI / 180; return `${(110 + r * Math.cos(t)).toFixed(1)} ${(110 + r * Math.sin(t)).toFixed(1)}`; }; return `M${q(a)}A${r} ${r} 0 ${(b - a) * 344 > 180 ? 1 : 0} 1 ${q(b)}`; };
+/** The whole cycle as a circle. `segs` are [class, first day, last day], counted from 0. */
+function ring(len, segs, at, label, inner) {
+  const c = v => Math.min(1, Math.max(0, v / len)), t = (8 + c(at + .5) * 344 - 90) * Math.PI / 180;
+  return `<div class="ring"><svg viewBox="0 0 220 220" role="img" aria-label="${esc(label)}"><path class="rt" d="${arc(0, 1)}"/>${segs.filter(([, a, b]) => b >= a).map(([k, a, b]) => `<path class="${k}" d="${arc(c(a), c(b + 1))}"/>`).join('')}<circle class="rn" cx="${110 + 92 * Math.cos(t)}" cy="${110 + 92 * Math.sin(t)}" r="11"/></svg><div class="rin">${inner}</div></div>`;
+}
+const hero = ([a, b], sub) => `<h1><small>${a}</small> ${b}</h1><p class="soft small">${sub}</p>`;
+/** Marks for one day, shared by the week strip and the calendar. */
+function mark(p, f, n) {
+  const l = p.logs[E.toISO(n)], t = E.toN(today()), per = E.isBleed(l), ok = f && !f.overdue, pp = ok && !per && n > t && n >= f.next.lo && n <= f.next.hi, fe = ok && showFertility(p) && f.window && n >= f.window.lo && n <= f.window.hi && !per, has = l && Object.keys(l).some(k => k !== 'u' && !(k === 'flow' && per));
+  return { cls: `d ${per ? 'per' : ''} ${pp ? 'pp' : ''} ${fe ? 'fe' : ''} ${n === t ? 'now' : ''} ${has ? 'has' : ''}`, label: [fmt(n, { weekday: 'long', day: 'numeric', month: 'long' }), n === t && 'today', per && 'period', pp && 'period may start', fe && 'likely fertile', has && 'has notes'].filter(Boolean).join(', ') };
+}
+function week(p, f) {
+  const t = E.toN(today());
+  return `<div class="cal week">${[-4, -3, -2, -1, 0, 1, 2].map(i => { const n = t + i, m = mark(p, f, n); return `<div><span aria-hidden="true">${i ? fmt(n, { weekday: 'short' }) : 'Today'}</span><button class="${m.cls}" data-act="log" data-date="${E.toISO(n)}" aria-label="${m.label}" ${i > 0 ? 'disabled' : ''}>${fmt(n, { day: 'numeric' })}</button></div>`; }).join('')}</div>`;
+}
+const tile = (h, body, cls = '') => `<li class="tile ${cls}"><h3>${h}</h3>${body}</li>`;
+const PAIN_TIP = '<p>Heat and gentle exercise both eased period pain in a review of 23 trials.</p><p class="small"><a href="https://doi.org/10.1186/s12906-019-2433-8" rel="noreferrer">Armour 2019</a></p>';
+function tiles(p, f) {
+  const t = E.toN(today()), out = [], l = p.logs[today()] || {}, ph = E.phase(p, f, today()), soon = f && !f.overdue && t >= f.next.lo - 7 && !E.isBleed(l), feel = [...(l.symptoms || []), ...(l.mood || [])];
+  out.push(tile('How are you today?', `<p>${feel.length ? feel.slice(0, 4).map(esc).join(', ') + (feel.length > 4 ? ` and ${feel.length - 4} more` : '') : 'Add symptoms, mood and anything else.'}</p><button class="btn" data-act="log" data-date="${today()}">${feel.length ? 'Edit' : 'Add'}</button>`, 'a'));
+  const pat = f && !f.overdue && E.pattern(p, f.cd); if (pat) out.push(tile('Your pattern', `<p><strong>${esc(pat.name)}</strong> around this point in ${pat.hits} of your last ${pat.of} cycles.</p>`, 'b'));
+  if (E.isBleed(l) || (l.symptoms || []).includes('Cramps')) out.push(tile('Easing cramps', PAIN_TIP, 'c'));
+  else if (soon) out.push(tile('Before your period', '<p>Some people notice changes in mood or body in the days before a period. Logging them shows whether you have a pattern.</p><p class="small"><a href="https://www.healthdirect.gov.au/premenstrual-syndrome-pms" rel="noreferrer">healthdirect on PMS</a></p>', 'c'));
+  if (showFertility(p) && ph === 'Likely fertile days') out.push(tile('Why these days', '<p>Pregnancy is possible from sex on about six days: the five before ovulation and the day itself.</p><p class="small"><a href="https://doi.org/10.1056/NEJM199512073332301" rel="noreferrer">Wilcox 1995</a></p>', 'd'));
+  else if (ph && ph !== 'Period') out.push(tile('Why dates move', '<p>Most of the difference between cycles comes from the days before ovulation, so your next period is a range, not a date.</p><p class="small"><a href="https://doi.org/10.1038/s41746-019-0152-7" rel="noreferrer">Bull 2019</a></p>', 'd'));
+  const fact = FACTS[t % FACTS.length]; out.push(tile('Today’s fact', `<p>${fact[0]}</p><p class="small"><a href="${fact[2]}" rel="noreferrer">${fact[1]}</a></p>`, 'b'));
+  out.push(tile('Something not right?', '<p>Check whether your symptoms are worth a doctor’s visit.</p><button class="btn" data-act="symcheck">Check symptoms</button>', 'a'));
+  return `<ul class="tiles" tabindex="0" aria-label="For today">${out.join('')}</ul>`;
+}
+function periodButton(p, f) {
+  const t = E.toN(today()); if (E.isBleed(p.logs[today()])) return '';
+  const on = [1, 2].some(i => E.isBleed(p.logs[E.toISO(t - i)]));
+  return on || !f || f.cd >= 15 ? `<button class="btn per wide" data-act="bleedtoday">${on ? 'Still on my period' : 'My period started today'}</button>` : '';
+}
 function ribbon(p, f) {
   const W = 340, H = 118, base = 84, last = f.next.hi - f.start + 1, x = d => 6 + (d - 1) * (W - 12) / last, w = (W - 12) / last;
   const fert = showFertility(p), top = Math.max(0.12, ...f.days.map(d => d.chance)), y = c => base - c / top * 66;
@@ -44,12 +84,10 @@ function ribbon(p, f) {
   <text x="6" y="${H - 6}">${fmt(f.start)}</text><text x="${W - 6}" y="${H - 6}" text-anchor="end">Period due ${range(f.next.lo, f.next.hi)}</text></svg>`;
 }
 function headline(p, f) {
-  if (!f) return 'Log a period to begin';
-  if (f.overdue) return `Day ${f.cd}, period not logged`;
-  if (E.isBleed(p.logs[today()])) return `Period, day ${f.cd}`;
+  if (E.isBleed(p.logs[today()])) return ['Period', `Day ${f.cd}`];
   const n = f.next.mid - E.toN(today());
-  if (f.lateBy > 0) return `Period about ${plural(f.lateBy, 'day')} later than usual`;
-  return n <= 1 ? 'Period may start any day' : `Period in about ${n} days`;
+  if (f.lateBy > 0) return ['Later than usual by about', plural(f.lateBy, 'day')];
+  return n <= 1 ? ['Your period', 'May start any day'] : ['Period in about', plural(n, 'day')];
 }
 function checksCard(p) {
   const c = E.checks(p, today());
@@ -63,24 +101,36 @@ function viewToday() {
   let h = '';
   if (pause) h = `<h1>${log.flow ? 'Bleeding logged today' : 'Tracking without predictions'}</h1><p class="soft">${pause === 'hormonal' ? 'Hormonal contraception changes or stops ovulation, so cycle predictions would be misleading.' : 'Cycles are hard to predict after birth or while breastfeeding, and you can ovulate before your first period returns.'} You can still log everything.</p>${logBtn}`;
   else {
-    h = `<h1>${headline(p, f)}</h1>`;
     if (f && !f.overdue) {
-      const ph = E.phase(p, f, t); h += `<p class="soft">Cycle day ${f.cd}${ph && ph !== 'Period' && showFertility(p) ? `, ${ph.toLowerCase()}` : ''}</p>` + card('', ribbon(p, f)) + logBtn;
+      const ph = E.phase(p, f, t), len = f.next.hi - f.start + 1, bl = f.days.filter(d => E.isBleed(p.logs[E.toISO(d.n)])).map(d => d.d - 1), fert = showFertility(p) && f.window;
+      const segs = [...(fert ? [['rf', f.window.lo - f.start, f.window.hi - f.start]] : []), ['rx', f.next.lo - f.start, len - 1], ...bl.map(d => ['rp', d, d])];
+      h = `<p class="date">${fmt(t, { weekday: 'long', day: 'numeric', month: 'long' })}</p>${week(p, f)}` + ring(len, segs, f.cd - 1, `Cycle day ${f.cd}. Next period likely ${range(f.next.lo, f.next.hi)}.${fert ? ` Likely fertile days ${range(f.window.lo, f.window.hi)}.` : ''}`, hero(headline(p, f), `Cycle day ${f.cd}${ph && ph !== 'Period' && showFertility(p) ? `<br>${ph}` : ''}`))
+        + `<div class="key mid"><span><i class="k1"></i>Period</span>${fert ? '<span><i class="k5"></i>Likely fertile</span>' : ''}<span><i class="k4"></i>Period may start</span></div>` + periodButton(p, f) + logBtn + tiles(p, f);
       h += `<div class="two" id="stats"><section class="card"><p class="small soft">Next period</p><p class="big">${range(f.next.lo, f.next.hi)}</p><p class="small soft">8 in 10 chance it starts in this range</p></section>`;
       h += showFertility(p) ? `<section class="card"><p class="small soft">Chance of conceiving today</p><p class="big">${E.band(f.today.chance)}, ${pct(f.today.chance)}</p><p class="small soft">From unprotected sex today</p></section></div>` : `<section class="card"><p class="small soft">Usual cycle</p><p class="big">${Math.round(f.model.mean)} days</p><p class="small soft">${f.model.n ? `From ${plural(f.model.n, 'cycle')} logged` : 'A starting estimate'}</p></section></div>`;
       if (showFertility(p)) h += fertilityCard(p, f);
       if (f.lateBy >= 3 && Object.keys(p.logs).some(d => E.toN(d) >= f.start && p.logs[d].sex === 'unprotected')) h += card('Could you be pregnant?', '<p>Your period is later than usual and you logged unprotected sex. A home pregnancy test can tell you.</p>');
-    } else if (f) h += `<p class="soft">It is well past the expected date, so Fern has stopped predicting. If you had a period, add it. If not, consider a pregnancy test.</p>${logBtn}<button class="btn wide" data-act="addperiod">Add a missed period</button>`;
+    } else if (f) h = `<h1>Day ${f.cd}, period not logged</h1>${week(p, f)}<p class="soft">It is well past the expected date, so Fern has stopped predicting. If you had a period, add it. If not, consider a pregnancy test.</p>${periodButton(p, f)}${logBtn}<button class="btn wide" data-act="addperiod">Add a missed period</button>`;
     else if (E.awaitingPeriod(p)) h = `<h1>Predictions are paused</h1><p class="soft">They will restart when you log your next period. Ovulation can return before then.</p><button class="btn pri wide" data-act="log" data-date="${t}">Log today</button>`;
-    else h += `<p class="soft">Add the first day of your last period and Fern can estimate what comes next.</p><button class="btn pri wide" data-act="addperiod">Add a past period</button><button class="btn wide" data-act="log" data-date="${t}">Log today</button>`;
+    else h = `<h1>Log a period to begin</h1><p class="soft">Add the first day of your last period and Fern can estimate what comes next.</p><button class="btn pri wide" data-act="addperiod">Add a past period</button><button class="btn wide" data-act="log" data-date="${t}">Log today</button>`;
   }
   if (!young(p) && Object.entries(p.logs).some(([d, l]) => l.ptest === 'positive' && E.toN(t) - E.toN(d) < 60 && !(p.pregnancies || []).some(x => x.ended && x.ended >= d))) h = card('You logged a positive test', '<p>Switch to pregnancy mode for your weeks, due date and checkups.</p><button class="btn pri wide" data-act="startpreg">Start pregnancy mode</button>') + h;
   return h + checksCard(p) + backupNudge();
 }
+function tempChart(p, f) {
+  const pts = f.days.filter(d => +p.logs[E.toISO(d.n)]?.temp).map(d => [d.d, +p.logs[E.toISO(d.n)].temp]); if (pts.length < 3) return '';
+  const lo = Math.min(...pts.map(x => x[1])) - .1, hi = Math.max(...pts.map(x => x[1])) + .1, a = pts[0][0], z = pts.at(-1)[0], x = d => 38 + (d - a) / Math.max(1, z - a) * 290, y = v => 84 - (v - lo) / (hi - lo) * 74;
+  return `<h3>Temperature</h3><svg class="chart" viewBox="0 0 340 104" role="img" aria-label="Waking temperature from day ${a} to day ${z}, ${(lo + .1).toFixed(2)} to ${(hi - .1).toFixed(2)} degrees"><text x="0" y="16">${(hi - .1).toFixed(1)}°</text><text x="0" y="84">${(lo + .1).toFixed(1)}°</text><polyline class="tl" points="${pts.map(q => `${x(q[0]).toFixed(1)},${y(q[1]).toFixed(1)}`).join(' ')}"/>${pts.map(q => `<circle class="tp" cx="${x(q[0]).toFixed(1)}" cy="${y(q[1]).toFixed(1)}" r="3.5"/>`).join('')}<text x="38" y="102">Day ${a}</text><text x="328" y="102" text-anchor="end">Day ${z}</text></svg><p class="small soft">${f.ev.some(e => e.kind === 'Temperature rise') ? 'A lasting rise shows, which suggests you have ovulated.' : 'No lasting rise yet. A rise that stays up for 3 days suggests ovulation has happened.'}</p>`;
+}
 function fertilityCard(p, f) {
   const c = E.cycleChance(p, f), a = E.age(p, today()), sure = f.ev.length;
-  let b = f.window ? `<p class="big">${range(f.window.lo, f.window.hi)}</p><p>Ovulation is most likely around ${fmt(f.ovulation.mid)}, but could be ${range(f.ovulation.lo, f.ovulation.hi)}.</p>` : '<p>Too uncertain to name likely days yet.</p>';
+  let b = ribbon(p, f) + (f.window ? `<p class="big">${range(f.window.lo, f.window.hi)}</p><p>Ovulation is most likely around ${fmt(f.ovulation.mid)}, but could be ${range(f.ovulation.lo, f.ovulation.hi)}.</p>` : '<p>Too uncertain to name likely days yet.</p>');
   b += `<p class="small soft">${sure ? `Sharpened by: ${f.ev.map(e => e.kind.toLowerCase()).join(', ')}.` : 'Based on dates alone. Logging ovulation tests, mucus or temperature makes this sharper.'}</p>`;
+  const t = E.toN(today()), next = f.days.filter(d => d.n >= t && d.n < t + 7), best = Math.max(...next.map(d => d.chance));
+  if (next.length > 1) b += `<h3>Chance for the next ${next.length} days</h3><ul class="bars">${next.map(d => `<li><span>${d.n === t ? 'Today' : fmt(d.n, { weekday: 'short', day: 'numeric' })}</span><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="hb" width="100" height="8" rx="4"/><rect class="hf" width="${Math.min(100, d.chance / .33 * 100)}" height="8" rx="4"/></svg><strong>${pct(d.chance)}</strong></li>`).join('')}</ul>${best >= .03 ? `<p class="small soft">Highest in this list: ${fmt(next.find(d => d.chance === best).n, { weekday: 'long', day: 'numeric', month: 'short' })}. A full bar is 33%, the highest day in the main study.</p>` : ''}`;
+  b += tempChart(p, f);
+  const past = E.cycles(p).done.filter(x => x.usable).slice(-6).map(x => E.pastOvulation(p, x) - x.start + 1);
+  if (past.length > 1) b += `<h3>Your past cycles</h3><p>Ovulation was probably between day ${Math.min(...past)} and day ${Math.max(...past)}. ${Math.max(...past) - Math.min(...past) > 4 ? 'That moves a fair bit, so ovulation tests or temperature would help.' : 'That is fairly steady.'}</p><p class="small soft">Worked out from your logged signs, or counted back from the next period.</p>`;
   if (c !== null) b += `<h3>This cycle so far</h3><p>About <strong>${pct(c)}</strong>, from the unprotected sex you logged. Even with ideal timing, about 37% of cycles led to conception in the main study.</p>`;
   if (p.goal === 'conceive') b += `<h3>What helps</h3><p>Sex every 1 to 2 days across the likely fertile days gives the best chance. 2 to 3 times a week through the cycle is nearly as good.</p>`;
   if (a >= 35) b += '<p class="small soft">These figures come from healthy women of mixed ages. Chances per day at 35 to 39 were about half those at 19 to 26, so yours may be lower.</p>';
@@ -90,12 +140,18 @@ function backupNudge() {
   const n = state.profiles.reduce((s, p) => s + Object.keys(p.logs).length, 0), old = !state.backedUp || Date.now() - state.backedUp > 30 * E.DAY;
   return n > 14 && old ? card('Back up your data', '<p>Everything is stored only on this device. If you lose it, the data is gone.</p><button class="btn wide" data-act="export">Save a backup</button>') : '';
 }
+function weekCard(w, now = w) {
+  const x = WEEKS[w]; if (!x) return '';
+  return `<section class="card" id="week"><div class="top"><button class="btn" data-act="pweek" data-w="${w - 1}" data-now="${now}" aria-label="Previous week" ${WEEKS[w - 1] ? '' : 'disabled'}>‹</button><h2>Week ${w}${w === now ? '' : w < now ? ', past' : ', ahead'}</h2><button class="btn" data-act="pweek" data-w="${w + 1}" data-now="${now}" aria-label="Next week" ${WEEKS[w + 1] ? '' : 'disabled'}>›</button></div><h3>Your baby</h3><p>${x[0]}</p><h3>You</h3><p>${x[1]}</p><p class="small"><a href="https://www.pregnancybirthbaby.org.au/pregnancy-at-week-${w}" target="_blank" rel="noreferrer">More on week ${w} from Pregnancy, Birth and Baby</a></p></section>`;
+}
 function viewPregnant(p) {
   const g = E.pregnancy(p, today()), left = g.due - E.toN(today());
   const v = E.VISITS.map(([a, b, n, d]) => `<li class="${g.week > b ? 'done' : ''}"><strong>${a === b ? `Week ${a}` : `Weeks ${a} to ${b}`}: ${n}</strong>${g.week >= a && g.week <= b ? ' <strong>(now)</strong>' : ''}<br><span class="small">${d}</span></li>`).join('');
-  return `<h1>${g.week} weeks and ${plural(g.day, 'day')}</h1><p class="soft">Trimester ${g.trimester}. Due ${fmt(g.due, { day: 'numeric', month: 'long', year: 'numeric' })}${left > 0 ? `, ${plural(left, 'day')} to go` : ''}.</p>
+  return `<p class="date">${fmt(today(), { weekday: 'long', day: 'numeric', month: 'long' })}</p>${ring(280, [['rg', 0, Math.min(279, Math.max(0, g.g))]], Math.min(279, Math.max(0, g.g)), `${g.week} weeks of 40`, hero(['Pregnant', `${g.week} weeks`], `and ${plural(g.day, 'day')}<br>Trimester ${g.trimester}`))}
+  <p class="mid">Due <strong>${fmt(g.due, { day: 'numeric', month: 'long', year: 'numeric' })}</strong>${left > 0 ? `, ${plural(left, 'day')} to go` : ''}</p>
   ${g.byScan ? '' : '<p class="small soft">Estimated from your last period. A dating scan is more accurate; add its date when you have it.</p>'}
   <button class="btn pri wide" data-act="log" data-date="${today()}">Log today</button><button class="btn wide" data-act="editpreg">Due date and pregnancy settings</button>
+  ${weekCard(g.week)}
   <section class="note"><h2>When to call straight away</h2><p><strong>If your baby is moving less or has stopped moving, contact your midwife, maternity unit or doctor now. Do not wait until tomorrow.</strong></p><details><summary>Other warning signs</summary><ul><li>Vaginal bleeding, or clear fluid leaking</li><li>Severe tummy pain, or an injury to your tummy</li><li>Blurred vision, sudden swelling, or a headache that will not go away</li><li>Fever or chills</li><li>Shortness of breath or a racing heartbeat</li><li>Pain or swelling in one leg</li></ul></details>
   <p>Emergency: <a href="tel:000">000</a>. Pregnancy, Birth and Baby: <a href="tel:1800882436">1800 882 436</a>, 7am to midnight AET.</p></section>
   ${card('Checkups and tests', `<ul class="plain">${v}</ul><p class="small soft">A general Australian guide. None are compulsory and your own schedule may differ.</p>`)}${backupNudge()}`;
@@ -104,17 +160,28 @@ function viewPregnant(p) {
 /* ---------- Calendar ---------- */
 function viewCalendar() {
   const p = P(), t = E.toN(today()); month ||= today().slice(0, 7);
-  const f = E.activePregnancy(p) ? null : E.forecast(p, today()), ok = f && !f.overdue, fert = ok && showFertility(p) && f.window;
+  const preg = E.activePregnancy(p), f = preg ? null : E.forecast(p, today()), ok = f && !f.overdue, fert = ok && showFertility(p) && f.window;
+  if (preg) editing = null;
+  const sw = `<div class="seg" role="group" aria-label="Calendar view"><button data-act="calview" aria-pressed="${!year}">Month</button><button data-act="calview" data-year="1" aria-pressed="${year}">Year</button></div>`;
+  if (year) return sw + viewYear(p, f);
   const [y, m] = month.split('-').map(Number), first = E.toN(`${month}-01`), len = new Date(Date.UTC(y, m, 0)).getUTCDate(), pad = (new Date(first * E.DAY).getUTCDay() + 6) % 7;
   let g = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<span>${d}</span>`).join('') + '<span></span>'.repeat(pad);
   for (let i = 0; i < len; i++) {
-    const n = first + i, iso = E.toISO(n), l = p.logs[iso], per = E.isBleed(l), pp = ok && !per && n > t && n >= f.next.lo && n <= f.next.hi, fe = fert && n >= f.window.lo && n <= f.window.hi && !per, has = l && Object.keys(l).some(k => k !== 'u' && !(k === 'flow' && per));
-    const lab = [fmt(n, { day: 'numeric', month: 'long' }), n === t && 'today', per && 'period', pp && 'period may start', fe && 'likely fertile', has && 'has notes'].filter(Boolean).join(', ');
-    g += `<button class="d ${per ? 'per' : ''} ${pp ? 'pp' : ''} ${fe ? 'fe' : ''} ${n === t ? 'now' : ''} ${has ? 'has' : ''}" data-act="log" data-date="${iso}" aria-label="${lab}" ${n > t ? 'disabled' : ''}>${i + 1}</button>`;
+    const n = first + i, k = mark(p, f, n);
+    g += `<button class="${k.cls}" data-act="${editing ? 'toggle' : 'log'}" data-date="${E.toISO(n)}" aria-label="${k.label}" ${n > t ? 'disabled' : ''}>${i + 1}</button>`;
   }
-  return `<div class="top"><button class="btn" data-act="month" data-by="-1" aria-label="Previous month">‹</button><h1>${fmt(first, { month: 'long', year: 'numeric' })}</h1><button class="btn" data-act="month" data-by="1" aria-label="Next month">›</button></div>
+  return `${sw}<div class="top"><button class="btn" data-act="month" data-by="-1" aria-label="Previous month">‹</button><h1>${fmt(first, { month: 'long', year: 'numeric' })}</h1><button class="btn" data-act="month" data-by="1" aria-label="Next month">›</button></div>
   ${card('', `<div class="cal">${g}</div><div class="key"><span><i class="k1"></i>Period</span>${ok ? '<span><i class="k2"></i>Period may start</span>' : ''}${fert ? '<span><i class="k3"></i>Likely fertile</span>' : ''}<span>Dot: other notes</span></div>`)}
-  <p class="soft small">Tap a day to add or change its log.</p><button class="btn wide" data-act="addperiod">Add a past period</button>`;
+  <p class="soft small" role="status">${editing ? 'Tap each day you had your period. Tap again to clear it.' : 'Tap a day to add or change its log.'}</p>${preg ? '' : `<button class="btn wide ${editing ? 'pri' : 'per'}" data-act="editdays">${editing ? 'Done' : 'Edit period days'}</button>`}`;
+}
+function viewYear(p, f) {
+  const [y] = month.split('-').map(Number), t = E.toN(today()); let h = '';
+  for (let m = 0; m < 12; m++) {
+    const first = Date.UTC(y, m, 1) / E.DAY, len = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(), pad = (new Date(first * E.DAY).getUTCDay() + 6) % 7; let c = '', n = 0;
+    for (let i = 0; i < len; i++) { const k = mark(p, f, first + i).cls.split(' '), on = ['per', 'pp', 'fe'].find(x => k.includes(x)) || ''; if (on === 'per') n++; c += `<rect class="y ${on} ${first + i === t ? 'yt' : ''}" x="${((i + pad) % 7) * 14 + 1.5}" y="${Math.floor((i + pad) / 7) * 14 + 1.5}" width="11" height="11" rx="5.5"/>`; }
+    h += `<button class="mon" data-act="gomonth" data-m="${y}-${String(m + 1).padStart(2, '0')}" aria-label="${fmt(first, { month: 'long', year: 'numeric' })}, ${plural(n, 'period day')}"><strong>${fmt(first, { month: 'short' })}</strong><svg viewBox="0 0 98 84" aria-hidden="true">${c}</svg></button>`;
+  }
+  return `<div class="top"><button class="btn" data-act="month" data-by="-12" aria-label="Previous year">‹</button><h1>${y}</h1><button class="btn" data-act="month" data-by="12" aria-label="Next year">›</button></div>${card('', `<div class="year">${h}</div>`)}<p class="soft small">Tap a month to open it.</p>`;
 }
 
 /* ---------- Log sheet ---------- */
@@ -122,12 +189,13 @@ function chips(field, list, cur, multi, cls = '') {
   return `<div class="chips">${list.map(o => { const [k, t] = Array.isArray(o) ? o : [o, o], on = multi ? cur?.includes(k) : cur === k; return `<button type="button" class="chip ${cls}" data-act="chip" data-field="${field}" data-val="${esc(k)}" data-multi="${multi ? 1 : ''}" aria-pressed="${!!on}">${esc(t)}</button>`; }).join('')}</div>`;
 }
 function openLog(d) {
-  sheetDate = d; const p = P(), l = p.logs[d] || {}, adult = !young(p), all = [...SYMPTOMS.filter(s => adult || s !== 'Bleeding after sex'), ...(p.custom || [])];
+  sheetDate = d; const p = P(), l = p.logs[d] || {}, adult = !young(p), groups = [...GROUPS.map(([g, x]) => [g, x.filter(s => adult || !ADULT.includes(s))]), ...(p.custom?.length ? [['Your own', p.custom]] : [])];
   const preg = !!E.activePregnancy(p), pos = sheet.scrollTop, was = sheet.open;
   sheet.innerHTML = `<div class="shh"><button class="btn" data-act="shift" data-by="-1" aria-label="Previous day">‹</button><h2 id="sheet-title">${d === today() ? 'Today' : fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}</h2><button class="btn" data-act="shift" data-by="1" aria-label="Next day" ${d >= today() ? 'disabled' : ''}>›</button></div>
   <div class="sh">${preg && l.flow ? '<p class="note"><strong>Bleeding in pregnancy: contact your midwife, doctor or hospital immediately.</strong></p>' : ''}
   <h3>Bleeding</h3>${chips('flow', FLOW, l.flow, false, 'p')}
-  <h3>Symptoms</h3>${chips('symptoms', all, l.symptoms, true)}<label class="f">Add your own symptom<input id="custom" maxlength="30" autocomplete="off" enterkeyhint="done"></label><button class="btn" data-act="addsym">Add symptom</button>
+  <h3>Symptoms</h3><div class="find"><input id="custom" type="search" maxlength="30" autocomplete="off" enterkeyhint="done" aria-label="Find or add a symptom" placeholder="Find or add a symptom"><button class="btn" data-act="addsym">Add</button></div>
+  <div id="syms">${groups.map(([g, x]) => `<section><h4>${g}</h4>${chips('symptoms', x, l.symptoms, true)}</section>`).join('')}<p class="small soft" id="nosym" hidden>Not in the list. Tap Add to create it.</p></div>
   <h3>Pain, 0 to 10</h3>${chips('pain', [...Array(11).keys()].map(String), l.pain, false)}
   <h3>Mood</h3>${chips('mood', MOODS, l.mood, true)}
   <h3>Things that can shift a cycle</h3>${chips('factors', FACTORS, l.factors, true)}
@@ -146,15 +214,43 @@ function openLog(d) {
 function setLog(d, k, v) { const l = P().logs[d] ||= {}; if (v === undefined || v === '' || (Array.isArray(v) && !v.length)) delete l[k]; else l[k] = v; l.u = Date.now(); if (Object.keys(l).length === 1) delete P().logs[d]; save(); }
 function dialog(title, body) { sheetDate = null; sheet.innerHTML = `<div class="shh"><h2 id="sheet-title">${title}</h2><button class="btn" data-act="close">Close</button></div><div class="sh">${body}</div>`; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 
+/* ---------- Symptom check ---------- */
+// Answers stay on screen only; nothing here is saved or shared.
+function symList() {
+  if (E.activePregnancy(P())) return dialog('Symptom check', '<p>This check is not made for pregnancy. For any bleeding, severe pain, fever or change in your baby’s movements, contact your midwife, doctor or hospital now.</p><p>For other worries, call Pregnancy, Birth and Baby on <a href="tel:1800882436">1800 882 436</a>.</p>');
+  dialog('Symptom check', `<p>Choose what is bothering you. This shows when to get care, using Australian Government advice. It cannot tell you what is wrong.</p>${CHECKS.map(c => `<button class="btn wide" data-act="symtopic" data-id="${c.id}">${c.name}</button>`).join('')}<p class="small soft">Very unwell now? Call <a href="tel:000">000</a>. To talk to a nurse at any hour, call healthdirect on <a href="tel:1800022222">1800 022 222</a>.</p>`);
+}
+function symTopic(id) {
+  const c = CHECKS.find(x => x.id === id), kid = young(P());
+  dialog(c.name, `<p>Tick anything that is true for you.</p>${c.signs.filter(x => !kid || !x[2]).map(([lv, t]) => `<label class="tog"><input type="checkbox" data-sym="${lv}"><span>${t}</span></label>`).join('')}<div id="symres" role="status">${symResult(c, 0)}</div><p class="small soft">Your answers are not saved. From healthdirect: ${c.src.map(([n, u]) => `<a href="${u}" target="_blank" rel="noreferrer">${n}</a>`).join(', ')}.</p><button class="btn wide" data-act="symcheck">Check something else</button>`);
+  sheet.querySelector('#symres').dataset.id = id;
+}
+function symResult(c, lv) {
+  if (lv === 3) return '<section class="note urgent"><h2>Get help now</h2><p>If you are in immediate danger, call <a href="tel:000">000</a>. To talk to someone now, call Lifeline on <a href="tel:131114">13 11 14</a> or Suicide Call Back Service on <a href="tel:1300659467">1300 659 467</a>.</p></section>';
+  if (lv === 2) return '<section class="note urgent"><h2>Get care today</h2><p>Go to a Medicare Urgent Care Clinic or a hospital emergency department. If you collapse or feel very unwell, call <a href="tel:000">000</a>.</p><p>Not sure? Call healthdirect on <a href="tel:1800022222">1800 022 222</a>, any time.</p></section>';
+  if (lv === 1) return `<section class="note"><h2>Book a doctor</h2><p>What you ticked is worth a visit. You could ask about ${c.ask}.</p><p>Take your cycle summary from Insights with you.</p></section>`;
+  return '<p class="soft">Nothing ticked yet. If you are worried, see a doctor even if nothing here fits.</p>';
+}
+
 /* ---------- Insights ---------- */
+/** Which cycle days each common symptom falls on, over the last six cycles. */
+function symptomMap(p) {
+  const c = E.cycles(p), cs = [...c.done.filter(x => x.usable).slice(-6), ...(c.current && !E.activePregnancy(p) ? [{ start: c.current.start, len: E.toN(today()) - c.current.start + 1 }] : [])], m = {}; let max = 28;
+  for (const x of cs) { if (x.len <= 45) max = Math.max(max, x.len); for (let d = 0; d < Math.min(x.len, 45); d++) { const l = p.logs[E.toISO(x.start + d)]; for (const s of [...(l?.symptoms || []), ...(l?.mood || [])]) (m[s] ||= {})[d] = (m[s][d] || 0) + 1; } }
+  const tot = o => Object.values(o).reduce((a, b) => a + b, 0), rows = Object.entries(m).filter(([, o]) => tot(o) > 1).sort((a, b) => tot(b[1]) - tot(a[1])).slice(0, 6); if (!rows.length || cs.length < 2) return '';
+  const w = 236 / max; return `<svg class="chart" viewBox="0 0 340 ${rows.length * 24 + 20}" role="img" aria-label="${rows.map(([s, o]) => `${esc(s)}: cycle days ${Object.keys(o).map(d => +d + 1).join(', ')}`).join('. ')}">${rows.map(([s, o], i) => `<text class="gl" x="0" y="${i * 24 + 15}">${esc(s.length > 15 ? s.slice(0, 14) + '…' : s)}</text><rect class="hb" x="100" y="${i * 24 + 3}" width="236" height="16" rx="5"/>${Object.entries(o).map(([d, n]) => `<rect class="h${n / cs.length >= .5 ? 3 : n / cs.length >= .25 ? 2 : 1}" x="${100 + d * w}" y="${i * 24 + 3}" width="${w}" height="16"/>`).join('')}`).join('')}<text x="100" y="${rows.length * 24 + 14}">Day 1</text><text x="336" y="${rows.length * 24 + 14}" text-anchor="end">Day ${max}</text></svg>`;
+}
 function viewInsights() {
   const p = P(), c = E.cycles(p), use = c.done.filter(x => x.usable), last = c.done.slice(-8).filter(x => !x.pregnant), m = E.cycleModel(p, today());
   let h = '<h1>Insights</h1>';
   if (!use.length) h += card('', '<p>After two logged periods you will see your cycle lengths and patterns here.</p><button class="btn wide" data-act="addperiod">Add a past period</button>');
   else {
-    const max = Math.max(...last.map(x => x.len)), bars = last.map((x, i) => { const w = x.len / max * 215; return `<text x="0" y="${i * 28 + 18}">${fmt(x.start)}</text><rect class="gbar" x="62" y="${i * 28 + 5}" width="${w}" height="18" rx="4"/><text class="gl" x="${68 + w}" y="${i * 28 + 18}">${x.len} days</text>`; }).join('');
+    const cur = c.current && !E.paused(p) && !E.activePregnancy(p) && !E.awaitingPeriod(p) ? [{ start: c.current.start, len: E.toN(today()) - c.current.start + 1, bleed: c.current.end - c.current.start + 1, now: true }] : [], fert = showFertility(p);
+    const rows = [...last.filter(x => x.len <= 90), ...cur.filter(x => x.len <= 90)].reverse(), max = Math.max(...rows.map(x => x.len)), w = 336 / max;
+    const hist = rows.map(x => { const o = fert && !x.now ? E.pastOvulation(p, x) - x.start : null;
+      return `<li><p><strong>${plural(x.len, 'day')}${x.now ? ' so far' : ''}</strong> <span class="soft small">from ${fmt(x.start)}</span></p><svg class="chart" viewBox="0 0 340 14" role="img" aria-label="Period ${plural(x.bleed, 'day')}${o === null ? '' : `, estimated ovulation day ${o + 1}`}"><rect class="hb" x="2" width="${x.len * w}" height="14" rx="7"/>${o === null ? '' : `<rect class="hf" x="${2 + Math.max(x.bleed, o - 5) * w}" width="${Math.max(0, o + 1 - Math.max(x.bleed, o - 5)) * w}" height="14" rx="7"/>`}<rect class="gp" x="2" width="${Math.max(14, x.bleed * w)}" height="14" rx="7"/></svg></li>`; }).join('');
     const bl = use.filter(x => x.bleed > 1).map(x => x.bleed), xs = use.slice(-12).map(x => x.len);
-    h += card('Your cycles', `<svg class="chart" viewBox="0 0 340 ${last.length * 28 + 4}" role="img" aria-label="Recent cycle lengths: ${last.map(x => `${x.len} days`).join(', ')}">${bars}</svg>
+    h += card('Cycle history', `<ul class="plain hist">${hist}</ul><div class="key"><span><i class="k1"></i>Period</span>${fert ? '<span><i class="k5"></i>Fertile days, estimated</span>' : ''}</div>
     <table><tr><th scope="row">Average cycle</th><td>${(xs.reduce((a, b) => a + b) / xs.length).toFixed(1)} days</td></tr><tr><th scope="row">Shortest to longest</th><td>${Math.min(...xs)} to ${Math.max(...xs)} days</td></tr>${bl.length ? `<tr><th scope="row">Average period</th><td>${(bl.reduce((a, b) => a + b) / bl.length).toFixed(1)} days</td></tr>` : ''}</table><p class="small soft">Typical adult range: cycles of 24 to 38 days, bleeding for up to 8 days (FIGO).</p>`);
   }
   const cnt = {};
@@ -162,18 +258,20 @@ function viewInsights() {
     const slot = E.isBleed(l) ? 0 : nx && nx.start - n <= 7 ? 1 : 2; for (const s of [...(l.symptoms || []), ...(l.mood || [])]) (cnt[s] ||= [0, 0, 0])[slot]++; }
   const rows = Object.entries(cnt).sort((a, b) => b[1].reduce((x, y) => x + y) - a[1].reduce((x, y) => x + y)).slice(0, 10);
   if (rows.length) h += card('When symptoms and moods show up', `<table><thead><tr><th>Days logged</th><th>On period</th><th>Week before</th><th>Other</th></tr></thead><tbody>${rows.map(([s, v]) => `<tr><td>${esc(s)}</td>${v.map(x => `<td>${x || '–'}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+  const sm = symptomMap(p); if (sm) h += card('Symptoms through your cycle', sm + '<p class="small soft">Darker means it came up on that day in more of your cycles.</p>');
   if (m.n && !E.paused(p)) h += card('How sure Fern is', `<p>Your cycles average about ${Math.round(m.mean)} days, give or take ${m.sd.toFixed(1)}. ${m.n < 3 ? 'With fewer than 3 cycles, ranges stay wide on purpose.' : 'More logs keep refining this.'}</p>`);
-  return h + checksCard(p) + '<button class="btn wide" data-act="report">Summary for my doctor</button>';
+  return h + checksCard(p) + '<button class="btn wide" data-act="symcheck">Check my symptoms</button><button class="btn pri wide" data-act="report">Summary for my doctor</button>';
 }
 function report() {
   const p = P(), t = today(), c = E.cycles(p), done = c.done.slice(-12), a = E.age(p, t), from = E.toN(t) - 180, sy = {};
   let heavy = 0; for (const [d, l] of Object.entries(p.logs)) if (E.toN(d) >= from) { (l.symptoms || []).forEach(s => sy[s] = (sy[s] || 0) + 1); if (l.flow === 'heavy') heavy++; }
   const pains = Object.entries(p.logs).filter(([d, l]) => E.toN(d) >= from && l.pain).map(([, l]) => +l.pain), lp = c.current;
+  const ok = done.filter(x => x.usable), xs = ok.map(x => x.len), bs = ok.filter(x => x.bleed > 1).map(x => x.bleed), map = symptomMap(p);
   const meds = [...new Set(Object.entries(p.logs).filter(([d, l]) => E.toN(d) >= from && l.meds).map(([, l]) => l.meds))];
   app.innerHTML = `<div class="row noprint"><button class="btn" data-act="tab" data-tab="insights">Back</button><button class="btn pri" data-act="print">Print or save PDF</button></div><h1>Cycle summary: ${esc(p.name)}</h1><p>${a ? `Age about ${a}. ` : ''}Prepared ${fmt(t, { day: 'numeric', month: 'long', year: 'numeric' })} from self-logged data.</p>
-  <table><tr><th>Last period started</th><td>${lp ? fmt(lp.start) : 'Not logged'}</td></tr><tr><th>Contraception</th><td>${CONTRA.find(x => x[0] === p.contraception)?.[1] || 'Not given'}</td></tr>${p.goal === 'conceive' ? `<tr><th>Trying to conceive since</th><td>${p.tryingSince ? fmt(p.tryingSince, { month: 'long', year: 'numeric' }) : 'Not given'}</td></tr>` : ''}<tr><th>Heavy flow days, 6 months</th><td>${heavy}</td></tr><tr><th>Highest pain, 6 months</th><td>${pains.length ? `${Math.max(...pains)} of 10` : 'Not logged'}</td></tr><tr><th>Medication noted</th><td>${esc(meds.join('; ')) || 'None'}</td></tr></table>
+  <table>${xs.length ? `<tr><th>Average cycle</th><td>${(xs.reduce((q, z) => q + z) / xs.length).toFixed(1)} days, from ${plural(xs.length, 'cycle')}</td></tr><tr><th>Shortest to longest</th><td>${Math.min(...xs)} to ${Math.max(...xs)} days</td></tr>` : ''}${bs.length ? `<tr><th>Average bleeding</th><td>${(bs.reduce((q, z) => q + z) / bs.length).toFixed(1)} days</td></tr>` : ''}<tr><th>Last period started</th><td>${lp ? fmt(lp.start) : 'Not logged'}</td></tr><tr><th>Contraception</th><td>${CONTRA.find(x => x[0] === p.contraception)?.[1] || 'Not given'}</td></tr>${p.goal === 'conceive' ? `<tr><th>Trying to conceive since</th><td>${p.tryingSince ? fmt(p.tryingSince, { month: 'long', year: 'numeric' }) : 'Not given'}</td></tr>` : ''}<tr><th>Heavy flow days, 6 months</th><td>${heavy}</td></tr><tr><th>Highest pain, 6 months</th><td>${pains.length ? `${Math.max(...pains)} of 10` : 'Not logged'}</td></tr><tr><th>Medication noted</th><td>${esc(meds.join('; ')) || 'None'}</td></tr></table>
   <h3>Cycles</h3><table><thead><tr><th>Started</th><th>Cycle length</th><th>Bleeding</th></tr></thead><tbody>${done.map(x => `<tr><td>${fmt(x.start, { day: 'numeric', month: 'short', year: 'numeric' })}</td><td>${x.pregnant ? 'Pregnancy' : `${x.len} days`}</td><td>${x.bleed > 1 ? `${x.bleed} days` : 'Start only'}</td></tr>`).join('') || '<tr><td colspan="3">None complete yet</td></tr>'}</tbody></table>
-  <h3>Symptoms, last 6 months</h3><table>${Object.entries(sy).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<tr><td>${esc(s)}</td><td>${plural(n, 'day')}</td></tr>`).join('') || '<tr><td>None logged</td></tr>'}</table>${checksCard(p)}<p class="small soft">Private notes and sexual activity are not included.</p>`;
+  <h3>Symptoms, last 6 months</h3><table>${Object.entries(sy).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<tr><td>${esc(s)}</td><td>${plural(n, 'day')}</td></tr>`).join('') || '<tr><td>None logged</td></tr>'}</table>${map ? `<h3>When symptoms happen, by cycle day</h3>${map}` : ''}${checksCard(p)}<p class="small soft">Private notes and sexual activity are not included.</p>`;
   scrollTo(0, 0);
 }
 
@@ -186,25 +284,43 @@ function payload(p) {
     if (s.phase) o.phase = { start: f.start, period: E.isBleed(p.logs[t]) };
     if (s.fertile && !young(p)) o.fertile = { win: f.window && [f.window.lo, f.window.hi], days: f.days.filter(d => d.n >= n && d.n < n + 21).map(d => [d.n, +d.chance.toFixed(3)]) };
   }
-  if (s.how) { const L = [0, 1, 2].map(i => p.logs[E.toISO(n - i)]).filter(Boolean); o.how = { symptoms: [...new Set(L.flatMap(l => l.symptoms || []))].filter(x => x !== 'Bleeding after sex'), mood: [...new Set(L.flatMap(l => l.mood || []))] }; }
+  if (s.how) { const L = [0, 1, 2].map(i => p.logs[E.toISO(n - i)]).filter(Boolean); o.how = { symptoms: [...new Set(L.flatMap(l => l.symptoms || []))].filter(x => !PRIVATE.includes(x)), mood: [...new Set(L.flatMap(l => l.mood || []))] }; }
   if (s.preg && preg) o.due = preg.due;
   if (p.helps) o.helps = p.helps;
   return o;
 }
 function viewPartner() {
   const p = P(), s = p.share || {}, got = state.received || [];
-  const mine = young(p) ? '' : card(`Share from ${esc(p.name)}`, `<p>You choose what goes in. Sex, tests, temperature and private notes are never shared.</p>${SHARE.map(([k, t, d]) => `<label class="tog"><input type="checkbox" data-share="${k}" ${s[k] ? 'checked' : ''}><span>${t}<small>${d}</small></span></label>`).join('')}
+  const mine = young(p) ? '' : card(`Share from ${esc(p.name)}`, `<p>You choose what goes in. Sex, tests, temperature, intimate symptoms and private notes are never shared.</p>${SHARE.map(([k, t, d]) => `<label class="tog"><input type="checkbox" data-share="${k}" ${s[k] ? 'checked' : ''}><span>${t}<small>${d}</small></span></label>`).join('')}
   <label class="f">What helps me<small>In your own words, for your partner to see</small><textarea data-prof="helps" rows="3" maxlength="500">${esc(p.helps)}</textarea></label>
   <button class="btn wide" data-act="preview">Preview what they see</button>
   ${p.live ? `<div class="live"><p><strong>Sharing is on.</strong> Changes reach your partner automatically.</p><p class="small soft" id="syncline">${syncLine(p)}</p></div><button class="btn pri wide" data-act="showlink">Show link and code</button><button class="btn wide bad" data-act="stopshare">Stop sharing</button>` : '<button class="btn pri wide" data-act="startshare">Start sharing</button><p class="small soft">What you tick is encrypted on this phone, then kept on an online relay that cannot read it. Stop at any time.</p>'}`);
   return `<h1>Partner view</h1>${mine}${card('Shared with me', `${got.length ? `<ul class="plain">${got.map((g, i) => `<li><div class="top"><button class="link" data-act="viewgot" data-i="${i}">${esc(g.name)}</button><button class="btn" data-act="delgot" data-i="${i}" aria-label="Remove ${esc(g.name)}">Remove</button></div></li>`).join('')}</ul>` : '<p>When someone shares their link with you, open it or paste it here.</p>'}<label class="f">Paste a share link<input id="paste" autocomplete="off"></label><button class="btn wide" data-act="paste">Open link</button>`)}`;
 }
+function support(o, t, on) {
+  const who = esc(o.name), feel = o.how ? [...o.how.symptoms, ...o.how.mood] : [];
+  const tip = on || feel.includes('Cramps') ? `<p>Offer a heat pack, or suggest a gentle walk together. Both eased period pain in a review of 23 trials (<a href="https://doi.org/10.1186/s12906-019-2433-8" rel="noreferrer">Armour 2019</a>).</p>`
+    : o.next && t >= o.next[0] - 7 && t <= o.next[1] ? `<p>${who}’s period may be close. Some people feel different in the days before. Ask how ${who} is doing rather than guessing.</p>` : '';
+  return tip && card('How you can help', tip);
+}
+/** Three weeks from Monday, showing only what was shared. View only. */
+function ahead(o, t, on) {
+  const a = t - (new Date(t * E.DAY).getUTCDay() + 6) % 7, w = o.fertile?.win; let g = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<span>${d}</span>`).join('');
+  for (let n = a; n < a + 21; n++) { const pp = o.next && n >= o.next[0] && n <= o.next[1] && n >= t, fe = w && n >= w[0] && n <= w[1]; g += `<div class="d ${n === t && on ? 'per' : pp ? 'pp' : ''} ${fe ? 'fe' : ''} ${n === t ? 'now' : ''}">${fmt(n, { day: 'numeric' })}</div>`; }
+  const say = [o.next && t <= o.next[1] && `Period may start ${range(...o.next)}.`, w && t <= w[1] && `Likely fertile ${range(...w)}.`].filter(Boolean).join(' ');
+  return `<div class="cal" role="img" aria-label="${say}">${g}</div><div class="key">${o.next ? '<span><i class="k2"></i>Period may start</span>' : ''}${w ? '<span><i class="k3"></i>Likely fertile</span>' : ''}</div>`;
+}
 function partnerHTML(o) {
   const t = E.toN(today()), age = t - E.toN(o.made), who = esc(o.name); let h = `<h1>${who}</h1><p class="soft">Updated ${age <= 0 ? 'today' : plural(age, 'day') + ' ago'}</p>`;
   if (age > 7) h += `<p class="note">${who} has not opened Fern for over a week, so this may be out of date.</p>`;
   if (o.due) { const g = 280 - (o.due - t), w = Math.floor(g / 7), v = E.VISITS.find(x => x[1] >= w);
-    h += card('Pregnancy', `<p class="big">${w} weeks and ${plural(((g % 7) + 7) % 7, 'day')}</p><p>Due ${fmt(o.due, { day: 'numeric', month: 'long', year: 'numeric' })}</p>${v ? `<p>Coming up, weeks ${v[0]} to ${v[1]}: <strong>${v[2]}</strong></p>` : ''}`) + '<p class="note">If the baby is moving less, or there is bleeding, severe pain or a headache that will not go away, call the midwife, hospital or doctor straight away. Emergency: 000.</p>'; }
-  if (o.phase) h += card('Cycle', o.phase.period && age <= 0 ? '<p class="big">On their period today</p>' : o.next && t > o.next[1] ? '<p>A new cycle may have started. It will show here once it is logged.</p>' : `<p class="big">Cycle day ${t - o.phase.start + 1}</p>`);
+    h += card('Pregnancy', `<p class="big">${w} weeks and ${plural(((g % 7) + 7) % 7, 'day')}</p><p>Due ${fmt(o.due, { day: 'numeric', month: 'long', year: 'numeric' })}</p>${v ? `<p>Coming up, weeks ${v[0]} to ${v[1]}: <strong>${v[2]}</strong></p>` : ''}${WEEKS[w] ? `<h3>The baby this week</h3><p>${WEEKS[w][0]}</p>` : ''}`) + '<p class="note">If the baby is moving less, or there is bleeding, severe pain or a headache that will not go away, call the midwife, hospital or doctor straight away. Emergency: 000.</p>'; }
+  const live = o.phase && o.next && t <= o.next[1] && t >= o.phase.start, on = o.phase?.period && age <= 0, win = o.fertile?.win, cd = o.phase ? t - o.phase.start + 1 : 0;
+  if (live) { const len = o.next[1] - o.phase.start + 1, n = Math.round((o.next[0] + o.next[1]) / 2) - t, say = on ? ['On their period', 'Today'] : n <= 1 ? ['Their period', 'May start any day'] : ['Period in about', plural(n, 'day')];
+    h += ring(len, [...(win ? [['rf', win[0] - o.phase.start, win[1] - o.phase.start]] : []), ['rx', o.next[0] - o.phase.start, len - 1], ...(on ? [['rp', 0, cd - 1]] : [])], cd - 1, `Cycle day ${cd}. Next period likely ${range(...o.next)}.`, hero(say, `Cycle day ${cd}`)); }
+  if (!o.due) h += support(o, t, on);
+  if (o.next && t <= o.next[1] || win && t <= win[1]) h += card('Coming up', ahead(o, t, on));
+  if (o.phase && !live) h += card('Cycle', o.phase.period && age <= 0 ? '<p class="big">On their period today</p>' : o.next && t > o.next[1] ? '<p>A new cycle may have started. It will show here once it is logged.</p>' : `<p class="big">Cycle day ${t - o.phase.start + 1}</p>`);
   if (o.next) h += card('Next period', t > o.next[1] ? '<p>That date range has passed.</p>' : `<p class="big">${range(...o.next)}</p><p class="small soft">An estimate. Dates can move.</p>`);
   if (o.fertile) { const d = o.fertile.days.find(x => x[0] === t), w = o.fertile.win;
     h += card('Likely fertile days', `${w ? (t > w[1] ? '<p>Probably passed for this cycle.</p>' : `<p class="big">${range(...w)}</p>`) : '<p>Too uncertain to say.</p>'}${d ? `<p>Chance of conceiving from sex today: <strong>${E.band(d[1]).toLowerCase()}, ${pct(d[1])}</strong></p>` : ''}<p class="small"><strong>Not contraception.</strong> Lower does not mean safe.</p>`); }
@@ -305,8 +421,15 @@ function readHash() { const h = location.hash; if (sharing && h.startsWith('#s='
 
 const pregForm = x => `<form data-form="preg"><label class="f">First day of last period<input name="lmp" type="date" required max="${today()}" value="${esc(x.lmp)}"></label><label class="f">Due date from a scan or doctor<small>Optional. More accurate than your last period</small><input name="due" type="date" value="${esc(x.due)}"></label><button class="btn pri wide">Save</button></form>`;
 const ACT = {
-  tab: b => { tab = b.dataset.tab; viewing = null; render(true); app.focus({ preventScroll: true }); }, log: b => openLog(b.dataset.date), close: () => closeSheet(),
+  tab: b => { tab = b.dataset.tab; viewing = null; editing = null; render(true); app.focus({ preventScroll: true }); }, log: b => openLog(b.dataset.date), close: () => closeSheet(),
   month: b => { const [y, m] = month.split('-').map(Number); month = new Date(Date.UTC(y, m - 1 + +b.dataset.by, 1)).toISOString().slice(0, 7); render(); $(`[data-act=month][data-by="${b.dataset.by}"]`).focus(); },
+  pweek: b => { const d = document.createElement('div'); d.innerHTML = weekCard(+b.dataset.w, +b.dataset.now); $('#week').replaceWith(d.firstChild); $(`#week [aria-label="${b.getAttribute('aria-label')}"]`).focus(); },
+  symcheck: () => symList(), symtopic: b => symTopic(b.dataset.id),
+  calview: b => { year = !!b.dataset.year; editing = null; render(true); $(`.seg [aria-pressed=true]`)?.focus(); }, gomonth: b => { month = b.dataset.m; year = false; render(true); },
+  bleedtoday: () => { setLog(today(), 'flow', 'bleed'); render(true); toast('Period logged for today.'); },
+  // `editing` remembers each day's flow, so clearing a day by mistake and tapping it again brings it back.
+  editdays: () => { editing = editing ? null : {}; render(); $('[data-act=editdays]').focus(); },
+  toggle: b => { const d = b.dataset.date, l = P().logs[d]; if (E.isBleed(l)) { editing[d] = l.flow; setLog(d, 'flow'); } else setLog(d, 'flow', editing[d] || 'bleed'); const y = scrollY; render(); scrollTo(0, y); $(`.cal [data-date="${d}"]`).focus({ preventScroll: true }); },
   shift: b => { const n = E.toN(sheetDate) + +b.dataset.by; if (n <= E.toN(today())) openLog(E.toISO(n)); },
   chip: b => { const { field, val, multi } = b.dataset, cur = P().logs[sheetDate]?.[field], on = multi ? cur?.includes(val) : cur === val;
     setLog(sheetDate, field, multi ? (on ? cur.filter(x => x !== val) : [...(cur || []), val]) : on ? undefined : val);
@@ -370,11 +493,15 @@ const FORM = {
     state.backedUp = Date.now(); save(); closeSheet(); toast('Backup created.'); },
   restore: async (d, f) => { let s; try { s = cleanState((await S.open(f.dataset.enc, d.pass)).obj); } catch { return toast('Wrong password, or the file is damaged.'); } if (state.profiles.length && !confirm('Replace everything on this device with the backup?')) return; const keep = new Set(s.profiles.map(p => p.live?.id)), old = [...(state.stops || []), ...state.profiles.filter(p => p.live && !keep.has(p.live.id)).map(p => ({ id: p.live.id, token: p.live.token }))]; state = s; state.stops = old; state.backedUp = Date.now(); await save(); tab = 'today'; closeSheet(); toast('Backup restored.'); }
 };
+document.addEventListener('input', e => { if (e.target.id !== 'custom') return; const q = e.target.value.trim().toLowerCase(); let any = false;
+  document.querySelectorAll('#syms section').forEach(s => { let n = 0; s.querySelectorAll('.chip').forEach(c => { c.hidden = !c.textContent.toLowerCase().includes(q); n += !c.hidden; }); s.hidden = !n; any ||= n > 0; }); $('#nosym').hidden = any; });
+document.addEventListener('keydown', e => { if (e.target.id === 'custom' && e.key === 'Enter') { e.preventDefault(); ACT.addsym(); } });
 document.addEventListener('submit', async e => { e.preventDefault(); try { await FORM[e.target.dataset.form](Object.fromEntries(new FormData(e.target)), e.target); } catch (err) { console.error(err); toast('Something went wrong. Please try again.'); } });
 document.addEventListener('change', async e => {
   const t = e.target, p = state?.profiles.length ? P() : null;
   if (t.id === 'file' && t.files[0]) { try { const j = JSON.parse(await t.files[0].text()); if (j.fern !== 1 || typeof j.enc !== 'string') throw 0; dialog('Restore a backup', `<form data-form="restore" data-enc="${esc(j.enc)}"><label class="f">Backup password<input name="pass" type="password" required autocomplete="off"></label><button class="btn pri wide">Restore</button></form>`); } catch { toast('That is not a Fern backup.'); } t.value = ''; }
   else if (t.dataset.switch !== undefined) { state.active = t.value; save(); render(); }
+  else if (t.dataset.sym) { const r = $('#symres'), lv = Math.max(0, ...[...sheet.querySelectorAll('[data-sym]:checked')].map(x => +x.dataset.sym)); r.innerHTML = symResult(CHECKS.find(c => c.id === r.dataset.id), lv); if (lv > 1 && t.checked) r.scrollIntoView({ block: 'nearest' }); }
   else if (t.dataset.share) { (p.share ||= {})[t.dataset.share] = t.checked; save(); }
   else if (t.dataset.in) { if (t.dataset.in === 'temp' && t.value && !t.checkValidity()) return toast('Enter a temperature between 34 and 42 °C.'); setLog(sheetDate, t.dataset.in, t.dataset.in === 'temp' && t.value ? +t.value : t.value.trim()); }
   else if (t.dataset.prof) { const k = t.dataset.prof; if (!t.checkValidity()) return toast('Please check that value.'); const v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (t.value ? +t.value : undefined) : t.value; if (k === 'name' && !v.trim()) return; p[k] = v; if (young(p)) { p.goal = 'track'; p.showFertility = false; endShare(p); } save(); if (tab === 'settings') render(); }

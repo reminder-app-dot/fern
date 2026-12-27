@@ -58,3 +58,18 @@ test('checks: long period and trying at 35+', () => {
   assert.ok(E.checks(mk(['2026-01-01'], {}, 10), '2026-01-12').some(x => x.id === 'long'));
   assert.ok(E.checks({ logs: {}, birthYear: 1989, goal: 'conceive', tryingSince: '2026-01-01' }, '2026-08-01').some(x => x.id === 'trying'));
 });
+
+test('pattern: needs the same symptom near this day in at least half of recent cycles', () => {
+  const st = every('2026-01-01', [28, 28, 28, 28]), p = mk(st);
+  assert.equal(E.pattern(p, 20), null);
+  for (const s of st.slice(0, 3)) (p.logs[E.toISO(E.toN(s) + 19)] ||= {}).symptoms = ['Bloating'];
+  assert.deepEqual(E.pattern(p, 20), { name: 'Bloating', hits: 3, of: 4 }); assert.equal(E.pattern(p, 10), null);
+});
+test('past ovulation: counted back from the next period, or from a logged sign', () => {
+  const p = mk(['2026-01-01', '2026-01-29']), c = E.cycles(p).done[0]; assert.equal(E.pastOvulation(p, c) - c.start, 16);
+  p.logs['2026-01-12'] = { lh: 'positive' }; assert.equal(E.toISO(E.pastOvulation(p, c)), '2026-01-13');
+});
+test('care content: every pregnancy week 5 to 40 has text, and every check has sources', async () => {
+  const { WEEKS, CHECKS, FACTS } = await import('./care.js'); for (let w = 5; w <= 40; w++) assert.equal(WEEKS[w].length, 2);
+  for (const c of CHECKS) assert.ok(c.src.length && c.signs.length); for (const f of FACTS) assert.match(f[2], /^https:/);
+});

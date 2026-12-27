@@ -149,6 +149,25 @@ export function phase(p, f, todayIso) {
   return f.window && t < f.window.lo ? 'Before ovulation' : 'After ovulation';
 }
 
+/** Best estimate of ovulation in a finished cycle: logged signs if any, else counted back from the next period. */
+export function pastOvulation(p, c) {
+  const end = c.start + c.len, ev = evidence(p, c.start, end - 1);
+  return ev.length ? Math.round(ev[0].day) : end - Math.round(LUTEAL.mean);
+}
+
+/** A symptom or mood logged near this cycle day in at least half of the last six cycles, and at least twice (our choice). */
+export function pattern(p, cd) {
+  const cs = cycles(p).done.filter(c => c.usable).slice(-6), n = new Map();
+  if (cs.length < 2) return null;
+  for (const c of cs) {
+    const seen = new Set();
+    for (let d = Math.max(0, cd - 2); d <= cd + 1 && d < c.len; d++) { const l = p.logs[toISO(c.start + d)]; for (const s of [...(l?.symptoms || []), ...(l?.mood || [])]) seen.add(s); }
+    for (const s of seen) n.set(s, (n.get(s) || 0) + 1);
+  }
+  const top = [...n].sort((a, b) => b[1] - a[1])[0];
+  return top && top[1] >= 2 && top[1] >= cs.length / 2 ? { name: top[0], hits: top[1], of: cs.length } : null;
+}
+
 /** Prompts to see a doctor, using healthdirect's thresholds and FIGO's variation limits. */
 export function checks(p, todayIso) {
   const out = [], today = toN(todayIso), c = cycles(p), a = age(p, todayIso);
