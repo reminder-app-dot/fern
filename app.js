@@ -71,8 +71,8 @@ function ring(len, segs, at, label, inner) {
 const hero = ([a, b], sub, pic = '') => `${pic}<h1${b.length < 10 ? ' class="xl"' : ''}><small>${a}</small> ${b}</h1><p class="soft small">${sub}</p>`;
 /** Marks for one day, shared by the week strip and the calendar. */
 function mark(p, f, n) {
-  const l = p.logs[E.toISO(n)], t = E.toN(today()), per = E.isBleed(l), ok = f && !f.overdue, pp = ok && !per && n > t && n >= f.next.lo && n <= f.next.hi, fe = ok && showFertility(p) && f.window && n >= f.window.lo && n <= f.window.hi && !per, has = l && Object.keys(l).some(k => k !== 'u' && !(k === 'flow' && per));
-  return { cls: `d ${per ? 'per' : ''} ${pp ? 'pp' : ''} ${fe ? 'fe' : ''} ${n === t ? 'now' : ''} ${has ? 'has' : ''}`, label: [fmt(n, { weekday: 'long', day: 'numeric', month: 'long' }), n === t && 'today', per && 'period', pp && 'period may start', fe && 'likely fertile', has && 'has notes'].filter(Boolean).join(', ') };
+  const l = p.logs[E.toISO(n)], t = E.toN(today()), per = E.isBleed(l), ok = f && !f.overdue, pp = ok && !per && n > t && n >= f.next.lo && n <= f.next.hi, ex = pp && n === f.next.mid, fe = ok && showFertility(p) && f.window && n >= f.window.lo && n <= f.window.hi && !per, has = l && Object.keys(l).some(k => k !== 'u' && !(k === 'flow' && per));
+  return { cls: `d ${per ? 'per' : ''} ${pp ? 'pp' : ''} ${ex ? 'px' : ''} ${fe ? 'fe' : ''} ${n === t ? 'now' : ''} ${has ? 'has' : ''}`, label: [fmt(n, { weekday: 'long', day: 'numeric', month: 'long' }), n === t && 'today', per && 'period', ex ? 'period expected' : pp && 'period may start', fe && 'likely fertile', has && 'has notes'].filter(Boolean).join(', ') };
 }
 function week(p, f) {
   const t = E.toN(today());
@@ -104,19 +104,21 @@ function ribbon(p, f) {
   const curve = fert ? `<path class="g" d="M${x(1)} ${base}${f.days.map(d => `L${(x(d.d) + w / 2).toFixed(1)} ${y(d.chance).toFixed(1)}`).join('')}L${x(f.days.length) + w} ${base}Z"/>` : '';
   const blocks = f.days.filter(d => E.isBleed(p.logs[E.toISO(d.n)])).map(d => `<rect class="gp" x="${x(d.d) + 1}" y="${base}" width="${Math.max(2, w - 2)}" height="12" rx="3"/>`).join('');
   const a = f.next.lo - f.start + 1, tx = x(f.cd) + w / 2;
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cycle timeline. Today is day ${f.cd}. Next period likely ${range(f.next.lo, f.next.hi)}.${fert && f.window ? ` Likely fertile days ${range(f.window.lo, f.window.hi)}.` : ''}">
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cycle timeline. Today is day ${f.cd}. Next period expected ${fmt(f.next.mid)}.${fert ? ` Ovulation expected ${fmt(f.ovulation.mid)}.` : ''}">
   <line class="gb" x1="6" x2="${W - 6}" y1="${base}" y2="${base}"/>${curve}${blocks}
   <rect class="gn" x="${x(a)}" y="${base}" width="${(f.next.hi - f.next.lo + 1) * w}" height="12" rx="3"/>
   <line class="gt" x1="${tx}" x2="${tx}" y1="14" y2="${base + 12}"/><text class="gl" x="${Math.min(W - 24, Math.max(20, tx))}" y="10" text-anchor="middle">Today</text>
-  <text x="6" y="${H - 6}">${fmt(f.start)}</text><text x="${W - 6}" y="${H - 6}" text-anchor="end">Period due ${range(f.next.lo, f.next.hi)}</text></svg>`;
+  <text x="6" y="${H - 6}">${fmt(f.start)}</text><text x="${W - 6}" y="${H - 6}" text-anchor="end">Period expected ${fmt(f.next.mid)}</text></svg>`;
 }
-// One number would mislead when the likely range is over two weeks wide.
-const wide = ([lo, hi], t) => hi - lo <= 14 || t >= hi ? null : lo > t ? ['Period likely in', `${lo - t}–${hi - t} days`] : ['Period may start', `Within ${plural(hi - t, 'day')}`];
+/** One date for each estimate, with how far out it could be. */
+const dayName = n => fmt(n, { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+const give = ([lo, hi], mid) => plural(Math.max(1, hi - mid, mid - lo), 'day');
+const expected = (n, t) => n - t <= 1 ? ['Period expected', 'Any day now'] : ['Period expected', dayName(n)];
+const until = (n, t) => n - t > 1 ? `In ${plural(n - t, 'day')}<br>` : '';
 function headline(p, f) {
   if (E.isBleed(p.logs[today()])) return ['Period', `Day ${f.cd}`];
-  const n = f.next.mid - E.toN(today()), w = wide([f.next.lo, f.next.hi], E.toN(today())); if (w) return w;
-  if (f.lateBy > 0) return ['Later than usual by about', plural(f.lateBy, 'day')];
-  return n <= 1 ? ['Your period', 'May start any day'] : ['Period in about', plural(n, 'day')];
+  if (f.lateBy > 0 && !p.pmos) return ['Later than usual by about', plural(f.lateBy, 'day')];
+  return expected(f.next.mid, E.toN(today()));
 }
 function gapCard(p) {
   const g = E.openGap(p); if (!g) return '';
@@ -125,7 +127,7 @@ function gapCard(p) {
 function recordCard(p) {
   const r = E.trackRecord(p); if (!r) return '';
   const say = o => o === 0 ? 'on the day' : `${plural(Math.abs(o), 'day')} ${o > 0 ? 'later' : 'earlier'}`, near = r.filter(x => Math.abs(x.off) <= 2).length;
-  return `<h3>Track record</h3><p><strong>${near} of your last ${r.length}</strong> periods came within 2 days of the estimate, and ${r.filter(x => x.hit).length} inside the range.</p><ul class="plain small">${r.map(x => `<li>Cycle from ${fmt(x.start)}: period came ${say(x.off)}</li>`).reverse().join('')}</ul><p class="small soft">Worked out on this device by replaying your logs: what today’s Fern would have said on day 1 of each cycle.</p>`;
+  return `<h3>Track record</h3><p><strong>${near} of your last ${r.length}</strong> periods came within 2 days of the date Fern gave.</p><ul class="plain small">${r.map(x => `<li>Cycle from ${fmt(x.start)}: period came ${say(x.off)}</li>`).reverse().join('')}</ul><p class="small soft">Worked out on this device by replaying your logs: what today’s Fern would have said on day 1 of each cycle.</p>`;
 }
 function checksCard(p) {
   const c = E.checks(p, today());
@@ -142,9 +144,9 @@ function viewToday() {
     if (f && !f.overdue) {
       const ph = E.phase(p, f, t), len = f.next.hi - f.start + 1, bl = f.days.filter(d => E.isBleed(p.logs[E.toISO(d.n)])).map(d => d.d - 1), fert = showFertility(p) && f.window;
       const segs = [...(fert ? [['rf', f.window.lo - f.start, f.window.hi - f.start]] : []), ['rx', f.next.lo - f.start, len - 1], ...bl.map(d => ['rp', d, d])];
-      h = `<p class="date">${fmt(t, { weekday: 'long', day: 'numeric', month: 'long' })}</p>${week(p, f)}` + ring(len, segs, f.cd - 1, `Cycle day ${f.cd}. Next period likely ${range(f.next.lo, f.next.hi)}.${fert ? ` Likely fertile days ${range(f.window.lo, f.window.hi)}.` : ''}`, hero(headline(p, f), `Cycle day ${f.cd}${ph && ph !== 'Period' && showFertility(p) ? `<br>${ph}` : ''}`, art(ph === 'Period' ? 'period' : ph === 'Likely fertile days' && showFertility(p) ? 'bloom' : ph === 'After ovulation' ? 'leaf' : 'bud')))
+      h = `<p class="date">${fmt(t, { weekday: 'long', day: 'numeric', month: 'long' })}</p>${week(p, f)}` + ring(len, segs, f.cd - 1, `Cycle day ${f.cd}. Next period expected ${fmt(f.next.mid)}.${fert ? ` Ovulation expected ${fmt(f.ovulation.mid)}.` : ''}`, hero(headline(p, f), `${ph === 'Period' || f.lateBy > 0 && !p.pmos ? '' : until(f.next.mid, E.toN(t))}Cycle day ${f.cd}${ph && ph !== 'Period' && showFertility(p) ? `<br>${ph}` : ''}`, art(ph === 'Period' ? 'period' : ph === 'Likely fertile days' && showFertility(p) ? 'bloom' : ph === 'After ovulation' ? 'leaf' : 'bud')))
         + `<div class="key mid"><span><i class="k1"></i>Period</span>${fert ? '<span><i class="k5"></i>Likely fertile</span>' : ''}<span><i class="k4"></i>Period may start</span></div>` + periodButton(p, f) + logBtn + tiles(p, f) + (p.goal === 'peri' ? periCard(p) : '');
-      h += `<div class="two" id="stats"><section class="card"><p class="small soft">Next period</p><p class="big">${range(f.next.lo, f.next.hi)}</p><p class="small soft">8 in 10 chance it starts in this range</p></section>`;
+      h += `<div class="two" id="stats"><section class="card"><p class="small soft">Next period</p><p class="big">${dayName(f.next.mid)}</p><p class="small soft">Give or take ${give([f.next.lo, f.next.hi], f.next.mid)}</p></section>`;
       h += showFertility(p) ? `<section class="card"><p class="small soft">Chance of conceiving today</p><p class="big">${E.band(f.today.chance)}, ${pct(f.today.chance)}</p><p class="small soft">From unprotected sex today</p></section></div>` : `<section class="card"><p class="small soft">Usual cycle</p><p class="big">${Math.round(f.model.mean)} days</p><p class="small soft">${f.model.n ? `From ${plural(f.model.n, 'cycle')} logged` : 'A starting estimate'}</p></section></div>`;
       if (showFertility(p)) h += fertilityCard(p, f);
       if (f.lateBy >= 3 && Object.keys(p.logs).some(d => E.toN(d) >= f.start && p.logs[d].sex === 'unprotected')) h += card('Could you be pregnant?', '<p>Your period is later than usual and you logged unprotected sex. A home pregnancy test can tell you.</p>');
@@ -168,7 +170,7 @@ function tempChart(p, f) {
 }
 function fertilityCard(p, f) {
   const c = E.cycleChance(p, f), a = E.age(p, today()), sure = f.ev.length;
-  let b = ribbon(p, f) + (f.window ? `<p class="big">${range(f.window.lo, f.window.hi)}</p><p>Ovulation is most likely around ${fmt(f.ovulation.mid)}, but could be ${range(f.ovulation.lo, f.ovulation.hi)}.</p>` : '<p>Too uncertain to name likely days yet.</p>');
+  let b = ribbon(p, f) + `<p class="small soft">${f.ovulation.mid < E.toN(today()) ? 'Ovulation was probably' : 'Ovulation expected'}</p><p class="big">${dayName(f.ovulation.mid)}</p><p>Give or take ${give([f.ovulation.lo, f.ovulation.hi], f.ovulation.mid)}. The two days before it and the day itself usually have the highest chance.</p>`;
   b += `<p class="small soft">${sure ? `Sharpened by: ${f.ev.map(e => e.kind.toLowerCase()).join(', ')}.` : 'Based on dates alone. Logging ovulation tests, mucus or temperature makes this sharper.'}${f.luteal.n ? ` Uses your own time from ovulation to period, about ${plural(Math.round(f.luteal.mean), 'day')}, learned from ${plural(f.luteal.n, 'cycle')}.` : ''}</p>`;
   const t = E.toN(today()), next = f.days.filter(d => d.n >= t && d.n < t + 7), best = Math.max(...next.map(d => d.chance));
   if (next.length > 1) b += `<h3>Chance for the next ${next.length} days</h3><ul class="bars">${next.map(d => `<li><span>${d.n === t ? 'Today' : fmt(d.n, { weekday: 'short', day: 'numeric' })}</span><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="hb" width="100" height="8" rx="4"/><rect class="hf" width="${Math.min(100, d.chance / .33 * 100)}" height="8" rx="4"/></svg><strong>${pct(d.chance)}</strong></li>`).join('')}</ul>${best >= .03 ? `<p class="small soft">Highest in this list: ${fmt(next.find(d => d.chance === best).n, { weekday: 'long', day: 'numeric', month: 'short' })}. A full bar is 33%, the highest day in the main study.</p>` : ''}`;
@@ -216,7 +218,7 @@ function viewCalendar() {
     g += `<button class="${k.cls}" data-act="${editing ? 'toggle' : 'log'}" data-date="${E.toISO(n)}" aria-label="${k.label}" ${n > t ? 'disabled' : ''}>${i + 1}</button>`;
   }
   return `${sw}<div class="top"><button class="btn" data-act="month" data-by="-1" aria-label="Previous month">${icon('left')}</button><h1>${fmt(first, { month: 'long', year: 'numeric' })}</h1><button class="btn" data-act="month" data-by="1" aria-label="Next month">${icon('right')}</button></div>
-  ${card('', `<div class="cal">${g}</div><div class="key"><span><i class="k1"></i>Period</span>${ok ? '<span><i class="k2"></i>Period may start</span>' : ''}${fert ? '<span><i class="k3"></i>Likely fertile</span>' : ''}<span>Dot: other notes</span></div>`)}
+  ${card('', `<div class="cal">${g}</div><div class="key"><span><i class="k1"></i>Period</span>${ok ? '<span><i class="k2 px"></i>Period expected</span><span><i class="k2"></i>Could also start</span>' : ''}${fert ? '<span><i class="k3"></i>Likely fertile</span>' : ''}<span>Dot: other notes</span></div>`)}
   <p class="soft small" role="status">${editing ? 'Tap each day you had your period. Tap again to clear it.' : 'Tap a day to add or change its log.'}</p>${preg ? '' : `<button class="btn wide ${editing ? 'pri' : 'per'}" data-act="editdays">${editing ? 'Done' : 'Edit period days'}</button>`}`;
 }
 function viewYear(p, f) {
@@ -369,15 +371,16 @@ function report() {
 }
 
 /* ---------- Partner ---------- */
-const SHARE = [['next', 'Next period', 'The likely date range'], ['phase', 'Where I am in my cycle', 'For example, on my period'], ['fertile', 'Likely fertile days', 'And the chance by day'], ['mood', 'Mood', 'From the last 3 days'], ['how', 'Symptoms', 'From the last 3 days, without intimate ones'], ['preg', 'Pregnancy', 'Weeks, due date and checkups'], ['quiz', 'Questions for two', 'You both answer, then see each other’s answers'],
+const SHARE = [['next', 'Next period', 'The expected date, and how far out it could be'], ['phase', 'Where I am in my cycle', 'For example, on my period'], ['fertile', 'Likely fertile days', 'And the chance by day'], ['mood', 'Mood', 'From the last 3 days'], ['how', 'Symptoms', 'From the last 3 days, without intimate ones'], ['preg', 'Pregnancy', 'Weeks, due date and checkups'], ['quiz', 'Questions for two', 'You both answer, then see each other’s answers'],
   ['intimate', 'Intimate symptoms', 'Such as discharge, itching, sex drive or pain during sex. Last 3 days', 1], ['sex', 'Sex', 'Each day you log it, and whether it was protected. Last 7 days', 1], ['lh', 'Ovulation tests and temperature', 'Results from the last 7 days', 1], ['ptest', 'Pregnancy tests', 'Results from the last 14 days, as soon as you log them', 1]];
 // "How I feel" used to cover mood too, so anyone who had it on keeps sharing mood until they change it.
 const shares = p => ({ ...p.share, mood: p.share?.mood ?? !!p.share?.how });
 function payload(p) {
   const t = today(), n = E.toN(t), s = shares(p), preg = E.pregnancy(p, t), f = preg ? null : E.forecast(p, t), o = { v: 1, id: p.id, name: p.name, made: t };
   if (f && !f.overdue) {
-    if (s.next) o.next = [f.next.lo, f.next.hi];
+    if (s.next) { o.next = [f.next.lo, f.next.hi]; o.day = f.next.mid; }
     if (s.phase) o.phase = { start: f.start, period: E.isBleed(p.logs[t]) };
+    if (s.fertile && !young(p)) o.ovu = [f.ovulation.mid, Math.max(1, f.ovulation.hi - f.ovulation.mid, f.ovulation.mid - f.ovulation.lo)];
     if (s.fertile && !young(p)) o.fertile = { win: f.window && [f.window.lo, f.window.hi], days: f.days.filter(d => d.n >= n && d.n < n + 21).map(d => [d.n, +d.chance.toFixed(3)]) };
   }
   const L = [0, 1, 2].map(i => p.logs[E.toISO(n - i)]).filter(Boolean), sy = [...new Set(L.flatMap(l => l.symptoms || []))].filter(x => !(p.pmos && PMOS_PRIVATE.includes(x)));
@@ -411,24 +414,25 @@ function support(o, t, on) {
 /** Three weeks from Monday, showing only what was shared. View only. */
 function ahead(o, t, on) {
   const a = t - (new Date(t * E.DAY).getUTCDay() + 6) % 7, w = o.fertile?.win; let g = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<span>${d}</span>`).join('');
-  for (let n = a; n < a + 21; n++) { const pp = o.next && n >= o.next[0] && n <= o.next[1] && n >= t, fe = w && n >= w[0] && n <= w[1]; g += `<div class="d ${n === t && on ? 'per' : pp ? 'pp' : ''} ${fe ? 'fe' : ''} ${n === t ? 'now' : ''}">${fmt(n, { day: 'numeric' })}</div>`; }
-  const say = [o.next && t <= o.next[1] && `Period may start ${range(...o.next)}.`, w && t <= w[1] && `Likely fertile ${range(...w)}.`].filter(Boolean).join(' ');
-  return `<div class="cal" role="img" aria-label="${say}">${g}</div><div class="key">${o.next ? '<span><i class="k2"></i>Period may start</span>' : ''}${w ? '<span><i class="k3"></i>Likely fertile</span>' : ''}</div>`;
+  for (let n = a; n < a + 21; n++) { const pp = o.next && n >= o.next[0] && n <= o.next[1] && n >= t, fe = w && n >= w[0] && n <= w[1]; g += `<div class="d ${n === t && on ? 'per' : pp ? (n === o.day ? 'pp px' : 'pp') : ''} ${fe ? 'fe' : ''} ${n === t ? 'now' : ''}">${fmt(n, { day: 'numeric' })}</div>`; }
+  const say = [o.next && t <= o.next[1] && `Period expected ${fmt(o.day)}.`, w && t <= w[1] && `Likely fertile ${range(...w)}.`].filter(Boolean).join(' ');
+  return `<div class="cal" role="img" aria-label="${say}">${g}</div><div class="key">${o.next ? '<span><i class="k2 px"></i>Period expected</span><span><i class="k2"></i>Could also start</span>' : ''}${w ? '<span><i class="k3"></i>Likely fertile</span>' : ''}</div>`;
 }
 function partnerHTML(o) {
   const t = E.toN(today()), age = t - E.toN(o.made), who = esc(o.name); let h = `<h1>${who}</h1><p class="soft">Updated ${age <= 0 ? 'today' : plural(age, 'day') + ' ago'}</p>`;
   if (age > 7) h += `<p class="note">${who} has not opened Fern for over a week, so this may be out of date.</p>`;
   if (o.due) { const g = 280 - (o.due - t), w = Math.floor(g / 7), v = E.VISITS.find(x => x[1] >= w);
     h += card('Pregnancy', `<p class="big">${w} weeks and ${plural(((g % 7) + 7) % 7, 'day')}</p><p>Due ${fmt(o.due, { day: 'numeric', month: 'long', year: 'numeric' })}</p>${v ? `<p>Coming up, weeks ${v[0]} to ${v[1]}: <strong>${v[2]}</strong></p>` : ''}${WEEKS[w] ? `<h3>The baby this week</h3><p>${WEEKS[w][0]}</p>` : ''}`) + '<p class="note">If the baby is moving less, or there is bleeding, severe pain or a headache that will not go away, call the midwife, hospital or doctor straight away. Emergency: 000.</p>'; }
+  if (o.next) o.day ??= Math.round((o.next[0] + o.next[1]) / 2); // a view saved before dates were sent
   const live = o.phase && o.next && t <= o.next[1] && t >= o.phase.start, on = o.phase?.period && age <= 0, win = o.fertile?.win, cd = o.phase ? t - o.phase.start + 1 : 0;
-  if (live) { const len = o.next[1] - o.phase.start + 1, n = Math.round((o.next[0] + o.next[1]) / 2) - t, say = on ? ['On their period', 'Today'] : wide(o.next, t) || (n <= 1 ? ['Their period', 'May start any day'] : ['Period in about', plural(n, 'day')]);
-    h += ring(len, [...(win ? [['rf', win[0] - o.phase.start, win[1] - o.phase.start]] : []), ['rx', o.next[0] - o.phase.start, len - 1], ...(on ? [['rp', 0, cd - 1]] : [])], cd - 1, `Cycle day ${cd}. Next period likely ${range(...o.next)}.`, hero(say, `Cycle day ${cd}`)); }
+  if (live) { const len = o.next[1] - o.phase.start + 1, say = on ? ['On their period', 'Today'] : expected(o.day, t);
+    h += ring(len, [...(win ? [['rf', win[0] - o.phase.start, win[1] - o.phase.start]] : []), ['rx', o.next[0] - o.phase.start, len - 1], ...(on ? [['rp', 0, cd - 1]] : [])], cd - 1, `Cycle day ${cd}. Next period expected ${fmt(o.day)}.`, hero(say, `${on ? '' : until(o.day, t)}Cycle day ${cd}`)); }
   if (!o.due) h += support(o, t, on);
   if (o.next && t <= o.next[1] || win && t <= win[1]) h += card('Coming up', ahead(o, t, on));
   if (o.phase && !live) h += card('Cycle', o.phase.period && age <= 0 ? '<p class="big">On their period today</p>' : o.next && t > o.next[1] ? '<p>A new cycle may have started. It will show here once it is logged.</p>' : `<p class="big">Cycle day ${t - o.phase.start + 1}</p>`);
-  if (o.next) h += card('Next period', t > o.next[1] ? '<p>That date range has passed.</p>' : `<p class="big">${range(...o.next)}</p><p class="small soft">An estimate. Dates can move.</p>`);
+  if (o.next) h += card('Next period', t > o.next[1] ? '<p>That date has passed.</p>' : `<p class="big">${o.day < t ? 'Any day now' : dayName(o.day)}</p><p class="small soft">Give or take ${give(o.next, o.day)}</p>`);
   if (o.fertile) { const d = o.fertile.days.find(x => x[0] === t), w = o.fertile.win;
-    h += card('Likely fertile days', `${w ? (t > w[1] ? '<p>Probably passed for this cycle.</p>' : `<p class="big">${range(...w)}</p>`) : '<p>Too uncertain to say.</p>'}${d ? `<p>Chance of conceiving from sex today: <strong>${E.band(d[1]).toLowerCase()}, ${pct(d[1])}</strong></p>` : ''}<p class="small"><strong>Not contraception.</strong> Lower does not mean safe.</p>`); }
+    h += card('Likely fertile days', `${o.ovu ? `<p class="small soft">${o.ovu[0] < t ? 'Ovulation was probably' : 'Ovulation expected'}</p><p class="big">${dayName(o.ovu[0])}</p><p class="small soft">Give or take ${plural(o.ovu[1], 'day')}</p>` : w ? (t > w[1] ? '<p>Probably passed for this cycle.</p>' : `<p class="big">${range(...w)}</p>`) : '<p>Too uncertain to say.</p>'}${d ? `<p>Chance of conceiving from sex today: <strong>${E.band(d[1]).toLowerCase()}, ${pct(d[1])}</strong></p>` : ''}<p class="small"><strong>Not contraception.</strong> Lower does not mean safe.</p>`); }
   if (o.how || o.intimate) { const l = [['Mood', o.how?.mood], ['Symptoms', o.how?.symptoms], ['Intimate symptoms', o.intimate]].filter(x => x[1]?.length); h += card('Last few days', l.map(([k, v]) => `<p><strong>${k}:</strong> ${v.map(esc).join(', ')}</p>`).join('') || '<p>Nothing logged.</p>'); }
   const when = (l, say) => l.length ? `<ul class="plain">${l.map(([d, v]) => `<li>${fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}: ${say(v)}</li>`).join('')}</ul>` : '<p>Nothing logged.</p>';
   if (o.ptest) h += card('Pregnancy tests, last 14 days', when(o.ptest, v => v));
@@ -443,7 +447,7 @@ function cleanShare(o) {
   const num = x => Number.isInteger(x) && x > 0 && x < 60000, pair = a => Array.isArray(a) && a.length === 2 && a.every(num) ? a : null, strs = a => Array.isArray(a) ? a.filter(x => typeof x === 'string').slice(0, 40).map(x => x.slice(0, 40)) : [];
   if (!o || o.v !== 1 || typeof o.name !== 'string' || !isDate(o.made)) throw Error('bad');
   const r = { v: 1, id: String(o.id).slice(0, 40), name: o.name.slice(0, 40), made: o.made };
-  if (pair(o.next)) r.next = o.next; if (o.phase && num(o.phase.start)) r.phase = { start: o.phase.start, period: !!o.phase.period };
+  if (pair(o.next)) { r.next = o.next; r.day = num(o.day) && o.day >= o.next[0] && o.day <= o.next[1] ? o.day : Math.round((o.next[0] + o.next[1]) / 2); } if (pair(o.ovu)) r.ovu = o.ovu; if (o.phase && num(o.phase.start)) r.phase = { start: o.phase.start, period: !!o.phase.period };
   if (o.fertile) r.fertile = { win: pair(o.fertile.win), days: (Array.isArray(o.fertile.days) ? o.fertile.days : []).filter(d => Array.isArray(d) && num(d[0]) && d[1] >= 0 && d[1] <= 1).slice(0, 30) };
   if (o.how) r.how = { symptoms: strs(o.how.symptoms), mood: strs(o.how.mood) }; if (num(o.due)) r.due = o.due;
   const days = (l, good) => Array.isArray(l) ? l.filter(x => Array.isArray(x) && x.length === 2 && num(x[0]) && good(x[1])).slice(0, 14).map(x => [x[0], x[1]]) : undefined, word = (...w) => v => w.includes(v);
@@ -553,7 +557,7 @@ function viewSettings() {
   return `<h1>Settings</h1>${card('Profile', `${state.profiles.length > 1 ? `<label class="f">Showing<select data-switch>${opts(state.profiles.map(x => [x.id, esc(x.name)]), p.id)}</select></label>` : ''}
   ${f('name', 'Name', '', `<input maxlength="40" value="${esc(p.name)}">`)}${f('birthYear', 'Birth year', 'Adjusts typical ranges and checks', `<input type="number" inputmode="numeric" min="1950" max="2020" value="${esc(p.birthYear)}">`)}
   ${young(p) ? '' : f('goal', 'I want to', '', `<select>${opts(GOALS, p.goal)}</select>`)}${p.goal === 'conceive' ? f('tryingSince', 'Trying since', '', `<input type="date" max="${today()}" value="${esc(p.tryingSince)}">`) : ''}
-  ${f('contraception', 'Contraception', '', `<select>${opts(CONTRA, p.contraception)}</select>`)}${f('typicalCycle', 'Usual cycle length, days', 'Optional. Your logs take over as they build up', `<input type="number" inputmode="numeric" min="15" max="90" value="${esc(p.typicalCycle)}">`)}
+  ${f('contraception', 'Contraception', '', `<select>${opts(CONTRA, p.contraception)}</select>`)}${f('typicalCycle', 'Usual cycle length, days', 'From the first day of one period to the first day of the next. Not how long you bleed. Leave blank if unsure', `<input type="number" inputmode="numeric" min="15" max="90" value="${esc(p.typicalCycle)}">`)}
   ${young(p) || p.goal === 'conceive' ? '' : `<label class="tog"><input type="checkbox" switch data-prof="showFertility" ${p.showFertility ? 'checked' : ''}><span>Show likely fertile days</span></label>`}
   <label class="tog"><input type="checkbox" switch data-prof="pmos" ${p.pmos ? 'checked' : ''}><span>I have PMOS<small>Also called PCOS. Allows for longer, uneven cycles. Never shown to your partner</small></span></label>
   ${young(p) || E.activePregnancy(p) ? '' : '<button class="btn wide" data-act="startpreg">I’m pregnant</button>'}<button class="btn wide" data-act="addprofile">Add a family member</button>${state.profiles.length > 1 ? `<button class="btn wide bad" data-act="delprofile">Delete ${esc(p.name)}’s profile</button>` : ''}<p class="small soft">Anyone who opens Fern on this device can see every profile.</p>`)}
@@ -568,7 +572,7 @@ const onboard = extra => `${extra ? '' : art('garden')}<h1>${extra ? 'Add a fami
   <form data-form="new"><label class="f">Name<input name="name" required maxlength="40" autocomplete="off"></label><label class="f">Birth year<small>Optional. Improves the estimates</small><input name="birthYear" type="number" inputmode="numeric" min="1950" max="2020"></label>
   <label class="f">I want to<select name="goal">${opts(GOALS)}</select></label><label class="f">Contraception<select name="contraception">${opts(CONTRA)}</select></label>
   <label class="f">First day of last period<small>Leave blank if you are not sure</small><input name="start" type="date" max="${today()}"></label><label class="f">Last day of that period<small>Optional</small><input name="end" type="date" max="${today()}"></label>
-  <label class="f">Usual cycle length, days<small>Optional. From the first day of one period to the next</small><input name="typicalCycle" type="number" inputmode="numeric" min="15" max="90"></label>
+  <label class="f">Usual cycle length, days<small>From the first day of one period to the first day of the next. Not how long you bleed. Leave blank if unsure</small><input name="typicalCycle" type="number" inputmode="numeric" min="15" max="90"></label>
   <button class="btn pri wide">Start</button></form>${extra ? '<button class="btn wide" data-act="tab" data-tab="settings">Cancel</button>' : '<p class="small soft">Fern gives estimates. It is not contraception or medical advice.</p><button class="link" data-act="import">Restore a backup</button><input id="file" type="file" accept=".json,application/json" hidden>' + (sharing ? '<br><button class="link" data-act="partneronly">I’m only here to see a partner’s view</button>' : '')}`;
 
 function fillPeriod(p, a, b) {
@@ -702,13 +706,26 @@ addEventListener('hashchange', () => { if (unlocked) readHash(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (S.isLocked() && Date.now() - hiddenAt > 60000) return location.reload();
-  sync(); refresh();
+  sync(); refresh(); swReg?.update().catch(() => {}); if (fresh) applyUpdate();
   if (unlocked && !sheet.open && !incoming && !viewing && state.profiles.length && !['partner', 'settings'].includes(tab) && !$('form')) render();
 });
 
+/* ---------- Updates ---------- */
+// A new version loads by itself. Everything saved stays, and nothing open or half typed is interrupted.
+let swReg = null, fresh = false;
+async function applyUpdate() {
+  if (!unlocked || S.isLocked() || sheet.open || incoming || viewing?.preview || editing || $('form') || $('.noprint') || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+  try { await S.save(state); if (viewing) sessionStorage.setItem('fern-open', (state.received || []).findIndex(g => g.id === viewing.o.id)); } catch { return; }
+  location.reload();
+}
 (async () => {
   try { const r = await S.load(); if (r?.enc) lockedText = r.enc; else { state = r?.plain || { v: 1, profiles: [], received: [] }; unlocked = true; } }
   catch { app.innerHTML = '<h1>Fern cannot save here</h1><p>Your browser is blocking storage, which can happen in private browsing. Open Fern in a normal window.</p>'; return; }
+  try { const i = sessionStorage.getItem('fern-open'), g = i !== null && state?.received?.[+i]; sessionStorage.removeItem('fern-open'); if (unlocked && g) viewing = { o: g }; } catch { /* storage blocked */ }
   render(true); if (unlocked) { readHash(); sync(); refresh(); }
-  navigator.serviceWorker?.register('sw.js').catch(() => {});
+  // Ask the browser not to clear Fern's data. Partners need this too, or they would have to enter the code again.
+  if (state?.profiles?.length || state?.received?.length || lockedText) navigator.storage?.persist?.().catch(() => {});
+  const sw = navigator.serviceWorker; if (!sw) return;
+  if (sw.controller) sw.addEventListener('controllerchange', () => { fresh = true; applyUpdate(); });
+  sw.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; }).catch(() => {});
 })();
