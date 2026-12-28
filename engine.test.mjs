@@ -82,3 +82,28 @@ test('perimenopause stage follows the STRAW+10 bleeding pattern', () => {
 test('bleeding after 12 months without a period prompts a doctor visit in perimenopause', () => {
   const p = mk(['2025-01-01', '2026-02-01'], { goal: 'peri' }); assert.ok(E.checks(p, '2026-02-05').some(c => c.id === 'post')); assert.ok(!E.checks(mk(['2025-12-01', '2026-01-10'], { goal: 'peri' }), '2026-02-05').some(c => ['vary', 'far', 'none', 'post'].includes(c.id)));
 });
+
+test('a forgotten period is spotted, set aside, and her answer is respected', () => {
+  const p = mk(every('2026-01-01', [28, 29, 28, 57, 28])), t = '2026-06-20', g = E.openGap(p);
+  assert.equal(g.len, 57); assert.ok(E.cycleModel(p, t).mean < 29.5);
+  const long = { ...p, gaps: { [g.key]: 'long' } }; assert.equal(E.openGap(long), null); assert.ok(E.cycleModel(long, t).mean > 32);
+  const missed = { ...p, gaps: { [g.key]: 'missed' } }; assert.equal(E.openGap(missed), null); assert.ok(!E.cycles(missed).done[3].usable);
+});
+test('repeated long cycles are her pattern, not forgotten periods; perimenopause is never asked', () => {
+  const xs = every('2026-01-01', [30, 62, 31, 64, 30, 60]);
+  assert.ok(E.cycles(mk(xs)).done.every(c => !c.aside)); assert.equal(E.openGap(mk(every('2026-01-01', [28, 29, 28, 57]), { goal: 'peri' })), null);
+});
+test('a suspected gap never hides a doctor prompt until she says a period was missed', () => {
+  const p = mk(every('2026-01-01', [28, 29, 28, 65])), t = '2026-06-05', far = q => E.checks(q, t).some(c => c.id === 'far');
+  assert.ok(far(p)); assert.ok(!far({ ...p, gaps: { [E.openGap(p).key]: 'missed' } }));
+});
+test('days after ovulation are learned from her own tests', () => {
+  const xs = every('2026-01-01', [28, 28, 28, 28]), p = mk(xs); assert.equal(E.lutealModel(p).mean, 12.4);
+  for (const s of xs.slice(0, 4)) p.logs[E.toISO(E.toN(s) + 16)] = { lh: 'positive' }; // ovulation day 18, 10 days before the next period
+  const m = E.lutealModel(p); assert.equal(m.n, 4); assert.ok(m.mean > 10 && m.mean < 11);
+  assert.ok(E.forecast(p, xs[4]).ovulation.mid > E.forecast(mk(xs), xs[4]).ovulation.mid);
+});
+test('track record replays only what was known at the time', () => {
+  assert.equal(E.trackRecord(mk(every('2026-01-01', [28, 28]))), null);
+  const r = E.trackRecord(mk(every('2026-01-01', [28, 28, 28, 28, 34]))); assert.equal(r.length, 4); assert.ok(r.at(-1).off >= 5); assert.ok(Math.abs(r[0].off) <= 1);
+});

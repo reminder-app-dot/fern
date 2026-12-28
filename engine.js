@@ -6,16 +6,19 @@ export const toISO = n => new Date(n * DAY).toISOString().slice(0, 10);
 export const todayISO = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-// Wilcox 1995: chance of conception 0.10 five days before ovulation, 0.33 on the day, zero outside.
-// The days between are a straight line between those two published values (our choice).
-export const DAY_CHANCE = [0.33, 0.284, 0.238, 0.192, 0.146, 0.10]; // index = days before ovulation
+// Wilcox and Weinberg's daily chances, as printed in Colombo & Masarotto 2000, table 10. Zero outside these six days.
+export const DAY_CHANCE = [0.331, 0.312, 0.274, 0.139, 0.155, 0.100]; // index = days before ovulation
 export const MAX_CYCLE_CHANCE = 0.37; // Wilcox 1995, daily intercourse
-const LUTEAL = { mean: 12.4, sd: 2.4, min: 7, max: 17 }; // Bull 2019
-const POP = { mean: 29.3, sd: 5.2, within: 2.6 };        // Bull 2019
+const LUTEAL = { mean: 12.4, sd: 2.4, min: 7, max: 17, within: 1.7 }; // Bull 2019; within one woman, Henry 2024
+const POP = { mean: 29.3, sd: 5.2, within: 2.2 };        // Bull 2019; within one woman, fitted to Fehring 2012
+const TAIL = 6, GAP = 1.6;                               // fitted to Fehring 2012, see RESEARCH.md
 const AGE_MEAN = [[24, 30.3], [29, 29.9], [34, 29.2], [39, 28.2], [99, 27.4]]; // Bull 2019
 const BLEED = new Set(['bleed', 'light', 'medium', 'heavy']);
 const gauss = (x, m, s) => Math.exp(-0.5 * ((x - m) / s) ** 2);
+// Fatter tails than a bell curve: real cycles surprise more often than one allows.
+const tail = (x, m, s) => (1 + ((x - m) / s) ** 2 / TAIL) ** (-(TAIL + 1) / 2);
 const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+const median = a => [...a].sort((x, y) => x - y)[a.length >> 1];
 
 export const age = (p, today) => p.birthYear ? +today.slice(0, 4) - p.birthYear : null;
 export const isBleed = l => !!l && BLEED.has(l.flow);
@@ -43,15 +46,23 @@ export function cycles(p) {
   for (let i = 1; i < periods.length; i++) {
     const a = periods[i - 1], b = periods[i], len = b.start - a.start;
     const pregnant = preg.some(([s, e]) => s < b.start && e >= a.start);
+    const key = `${toISO(a.start)}/${len}`, said = p.gaps?.[key], missed = said === 'missed';
     // Over 90 days is more likely a missed entry than a cycle to average.
-    done.push({ start: a.start, len, bleed: a.end - a.start + 1, usable: !pregnant && len <= 90, pregnant });
+    done.push({ start: a.start, len, bleed: a.end - a.start + 1, usable: !pregnant && !missed && len <= 90, pregnant, key, said, missed });
+  }
+  // About twice the usual length: probably a period nobody logged. Long cycles are expected in perimenopause.
+  const us = done.filter(c => c.usable).slice(-12);
+  if (p.goal !== 'peri' && us.length > 2) {
+    for (const c of us) c.gap = !c.said && c.len >= GAP * median(us.filter(x => x !== c).map(x => x.len));
+    // Set it aside until she answers, unless long cycles keep happening, which makes them her real pattern.
+    const g = us.filter(c => c.gap); if (g.length === 1 || g.length <= us.length / 4) for (const c of g) c.aside = true;
   }
   return { periods, between, done, current: periods.at(-1) || null };
 }
 
 /** Blend this person's cycles with the population: few logs means wider ranges. */
 export function cycleModel(p, today) {
-  const xs = cycles(p).done.filter(c => c.usable).slice(-12).map(c => c.len);
+  const xs = cycles(p).done.filter(c => c.usable && !c.aside).slice(-12).map(c => c.len);
   const a = age(p, today), n = xs.length;
   const prior = p.typicalCycle || (a ? AGE_MEAN.find(([m]) => a <= m)[1] : POP.mean);
   const m = (prior + xs.reduce((x, y) => x + y, 0)) / (1 + n);
@@ -59,6 +70,18 @@ export function cycleModel(p, today) {
   const xm = mean(xs), ss = xs.reduce((s, x) => s + (x - xm) ** 2, 0);
   const s2 = (3 * POP.within ** 2 + ss) / (3 + Math.max(0, n - 1));
   return { n, mean: m, sd: Math.sqrt(s2 * (1 + 1 / (1 + n))), xs };
+}
+
+/** Days from ovulation to the next period: hers once she has logged tests or temperatures, the population's until then. */
+export function lutealModel(p) {
+  const xs = [];
+  for (const c of cycles(p).done.filter(c => c.usable && !c.aside).slice(-12)) {
+    const e = evidence(p, c.start, c.start + c.len - 1).find(e => e.kind !== 'Egg-white mucus'); if (!e) continue;
+    const lu = c.len - (e.day - c.start + 1); if (lu >= LUTEAL.min && lu <= LUTEAL.max) xs.push(lu);
+  }
+  const n = xs.length; if (!n) return { n, mean: LUTEAL.mean, sd: LUTEAL.sd };
+  const xm = mean(xs), ss = xs.reduce((s, x) => s + (x - xm) ** 2, 0);
+  return { n, mean: (LUTEAL.mean + xm * n) / (1 + n), sd: Math.sqrt((3 * LUTEAL.within ** 2 + ss) / (2 + n) * (1 + 1 / (1 + n))) };
 }
 
 /** Three temperatures at least 0.2C above the previous six: the usual "three over six" rule. */
@@ -97,12 +120,12 @@ export const awaitingPeriod = p => { const c = cycles(p).current; return !!c && 
 export function forecast(p, todayIso) {
   const today = toN(todayIso), c = cycles(p);
   if (!c.current || paused(p) || awaitingPeriod(p) || c.current.start > today) return null;
-  const start = c.current.start, cd = today - start + 1, m = cycleModel(p, todayIso);
+  const start = c.current.start, cd = today - start + 1, m = cycleModel(p, todayIso), lut = lutealModel(p);
   const ev = evidence(p, start, today), ov = new Map(), next = new Map();
   let total = 0;
   for (let L = Math.max(15, cd); L <= 90; L++) for (let lu = LUTEAL.min; lu <= LUTEAL.max; lu++) {
     const o = L - lu; if (o < 5) continue;
-    let w = gauss(L, m.mean, m.sd) * gauss(lu, LUTEAL.mean, LUTEAL.sd);
+    let w = tail(L, m.mean, m.sd) * gauss(lu, lut.mean, lut.sd);
     for (const e of ev) w *= gauss(start + o - 1, e.day, e.sd) + 1e-6; // floor: evidence can be wrong
     if (!w) continue;
     total += w; ov.set(o, (ov.get(o) || 0) + w); next.set(L, (next.get(L) || 0) + w);
@@ -120,7 +143,7 @@ export function forecast(p, todayIso) {
   }
   const win = days.filter(x => x.fertile >= 0.2);
   return {
-    start, cd, model: m, ev, days, lateBy, overdue: false, ov,
+    start, cd, model: m, luteal: lut, ev, days, lateBy, overdue: false, ov,
     today: days[cd - 1],
     ovulation: { lo: start + q(ov, .1) - 1, mid: start + q(ov, .5) - 1, hi: start + q(ov, .9) - 1 },
     next: { lo: start + q(next, .1), mid: start + q(next, .5), hi: start + q(next, .9) },
@@ -152,7 +175,7 @@ export function phase(p, f, todayIso) {
 /** STRAW+10 bleeding pattern: cycle lengths 7+ days apart, more than once in ten cycles, then a gap of 60+ days, then 12 months. */
 export function menopauseStage(p, todayIso) {
   const c = cycles(p); if (paused(p) || activePregnancy(p) || !c.current) return null;
-  const gap = toN(todayIso) - c.current.start, xs = c.done.filter(x => !x.pregnant).slice(-10).map(x => x.len);
+  const gap = toN(todayIso) - c.current.start, xs = c.done.filter(x => !x.pregnant && !x.missed).slice(-10).map(x => x.len);
   if (gap >= 365) return 'post';
   if (gap >= 60 || xs.some(x => x >= 60)) return 'late';
   if (xs.length < 3) return 'few';
@@ -162,8 +185,22 @@ export function menopauseStage(p, todayIso) {
 /** Best estimate of ovulation in a finished cycle: logged signs if any, else counted back from the next period. */
 export function pastOvulation(p, c) {
   const end = c.start + c.len, ev = evidence(p, c.start, end - 1);
-  return ev.length ? Math.round(ev[0].day) : end - Math.round(LUTEAL.mean);
+  return ev.length ? Math.round(ev[0].day) : end - Math.round(lutealModel(p).mean);
 }
+
+/** Replays her own history: what Fern would have said on day 1 of each past cycle, against what happened. */
+export function trackRecord(p, last = 6) {
+  if (paused(p)) return null;
+  const out = [], done = cycles(p).done;
+  for (const c of done.slice(1).filter(c => c.usable).slice(-last)) {
+    const t = toISO(c.start), f = forecast({ ...p, logs: Object.fromEntries(Object.entries(p.logs).filter(([d]) => d <= t)) }, t);
+    if (f && !f.overdue) out.push({ start: c.start, off: c.start + c.len - f.next.mid, hit: c.start + c.len >= f.next.lo && c.start + c.len <= f.next.hi });
+  }
+  return out.length > 2 ? out : null;
+}
+
+/** The latest gap that looks like a forgotten period, for her to confirm. */
+export const openGap = p => paused(p) || activePregnancy(p) ? null : cycles(p).done.findLast(c => c.gap) || null;
 
 /** A symptom or mood logged near this cycle day in at least half of the last six cycles, and at least twice (our choice). */
 export function pattern(p, cd) {
