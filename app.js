@@ -448,17 +448,18 @@ async function refresh() {
 }
 setInterval(() => { if (!document.hidden && (viewing ? !viewing.preview : tab === 'partner')) refresh(); }, 60000);
 addEventListener('online', () => { sync(); refresh(); });
+setInterval(() => { if (!document.hidden && state?.push?.err === 'slow') sync(); }, 60000);
 const incomingHTML = () => `<h1>Someone shared their Fern with you</h1><p>Enter the 12-character code they gave you. You only need to do this once.</p><form data-form="code"><label class="f">Code<input name="code" autocomplete="off" autocapitalize="characters" required></label><button class="btn pri wide">Open</button></form><button class="btn wide" data-act="cancelin">Not now</button>`;
 
 /* ---------- Reminders ---------- */
 const BEFORE = [['1', '1 day before'], ['2', '2 days before'], ['3', '3 days before'], ['5', '5 days before'], ['7', '7 days before']], PACKS = [['daily', 'Every day'], ['21', '21 days, then 7 off'], ['24', '24 days, then 4 off']];
 const iPhone = /iPhone|iPad/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
 const clock = hm => new Date(`2000-01-01T${hm}`).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
-const cleanRemind = r => { const hm = (v, d) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : d; return r && typeof r === 'object' ? { by: ['push', 'cal'].includes(r.by) ? r.by : 'off', check: !!r.check, period: !!r.period, pill: !!r.pill, details: !!r.details, time: hm(r.time, '20:00'), pillTime: hm(r.pillTime, '08:00'), days: BEFORE.some(b => +b[0] === +r.days) ? +r.days : 2, pack: PACKS.some(x => x[0] === r.pack) ? r.pack : 'daily', ...(isDate(r.packStart) && { packStart: r.packStart }), ...(Number.isInteger(r.made) && { made: r.made }) } : undefined; };
+const cleanRemind = r => { const hm = (v, d) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : d; return r && typeof r === 'object' ? { by: ['push', 'cal'].includes(r.by) ? r.by : 'off', check: !!r.check, period: !!r.period, pill: !!r.pill, details: !!r.details, time: hm(r.time, '20:00'), pillTime: hm(r.pillTime, '08:00'), days: BEFORE.some(b => +b[0] === +r.days) ? +r.days : 2, pack: PACKS.some(x => x[0] === r.pack) ? r.pack : 'daily', ...(isDate(r.packStart) && { packStart: r.packStart }), ...(Number.isInteger(r.made) && { made: r.made }), ...(r.given === true && { given: true }) } : undefined; };
 function remindCard(p) {
   const r = p.remind, on = r && r.by !== 'off', q = state.push, list = on ? [r.check && `Daily check-in, ${clock(r.time)}`, r.period && `Period, ${plural(r.days, 'day')} before, ${clock(r.time)}`, r.pill && `Pill or medicine, ${clock(r.pillTime)}`].filter(Boolean) : [];
-  const line = !on ? '' : r.by === 'cal' ? 'From your phone calendar.' : !q || q.err === 'perm' ? '<strong>Notifications are blocked on this device.</strong> Allow them for Fern in your phone settings, then set up reminders again.' : q.err ? 'Waiting for a connection to update your reminders.' : 'Sent as Fern notifications. Open Fern at least once a month to keep them going.';
-  return card('Reminders', `${on ? `<ul class="plain">${list.map(x => `<li>${x}</li>`).join('')}</ul><p class="small soft" id="remindline">${line}</p>` : '<p>Get a nudge to log, take a pill or expect your period.</p>'}<button class="btn wide" data-act="remind">${on ? 'Change reminders' : 'Set up reminders'}</button>${on && r.by === 'push' && q && !q.err ? '<button class="btn wide" data-act="testpush">Send a test</button>' : ''}`);
+  const line = !on ? '' : r.by === 'cal' ? r.given ? 'From your phone calendar, once you have added them.' : '<strong>Not in your calendar yet.</strong> Add them with the button below.' : !q || q.err === 'perm' ? '<strong>Notifications are blocked on this device.</strong> Allow them for Fern in your phone settings, then set up reminders again.' : q.err === 'slow' ? '<strong>Not on yet.</strong> Your phone’s notification service did not answer. Fern will keep trying while it is open.' : q.err ? 'Waiting for a connection to update your reminders.' : !q.to ? 'Turning on notifications.' : 'Sent as Fern notifications. Open Fern at least once a month to keep them going.';
+  return card('Reminders', `${on ? `<ul class="plain">${list.map(x => `<li>${x}</li>`).join('')}</ul><p class="small soft" id="remindline">${line}</p>` : '<p>Get a nudge to log, take a pill or expect your period.</p>'}<button class="btn wide" data-act="remind">${on ? 'Change reminders' : 'Set up reminders'}</button>${on && r.by === 'cal' ? `<button class="btn wide" data-act="calfile">${r.given ? 'Add to calendar again' : 'Add to calendar'}</button>` : ''}${on && r.by === 'push' && q?.to && !q.err ? '<button class="btn wide" data-act="testpush">Send a test</button>' : ''}`);
 }
 function openRemind() {
   const p = P(), r = p.remind || cleanRemind({ check: true, period: true }), can = sharing && R.supported(), by = r.by === 'off' ? (can ? 'push' : 'cal') : r.by, box = (n, t, h = '') => `<label class="tog"><input type="checkbox" name="${n}" ${r[n] ? 'checked' : ''}><span>${t}${h ? `<small>${h}</small>` : ''}</span></label>`, rad = (v, t, h, off) => `<label class="tog"><input type="radio" name="by" value="${v}" ${by === v ? 'checked' : ''} ${off ? 'disabled' : ''}><span>${t}<small>${h}</small></span></label>`;
@@ -476,20 +477,21 @@ function openRemind() {
 async function syncPush() {
   const q = state.push; if (!state.profiles.some(p => p.remind?.by === 'push')) { if (!q) return false; endPush(); await R.forget(); queueSync(); return true; }
   if (!q) return false; const was = q.err; let sent = false;
-  try { const to = await R.address(q); if (!to) q.err = 'perm'; else { const items = R.pending(q, state.profiles, to.endpoint); if (items) { await L.schedule(q, await R.seal(q, to, items)); q.last = items; q.to = to.endpoint; sent = true; } delete q.err; } } catch { q.err = 'net'; }
+  try { const to = await R.address(q); if (!to) q.err = 'perm'; else { const items = R.pending(q, state.profiles, to.endpoint); if (items) { await L.schedule(q, await R.seal(q, to, items)); q.last = items; q.to = to.endpoint; sent = true; } delete q.err; } } catch (e) { q.err = e.message === 'slow' ? 'slow' : 'net'; }
   if (state.push !== q) { (state.stops ||= []).push({ id: q.id, token: q.token, kind: 'r' }); queueSync(); return true; } // switched off meanwhile
-  if (was !== q.err && tab === 'settings' && !sheet.open && !viewing && !$('form')) { const y = scrollY; render(); scrollTo(0, y); }
+  if ((was !== q.err || sent) && tab === 'settings' && !sheet.open && !viewing && !$('form')) { const y = scrollY; render(); scrollTo(0, y); }
   return sent || was !== q.err;
 }
 function endPush() { const q = state.push; if (q) { (state.stops ||= []).push({ id: q.id, token: q.token, kind: 'r' }); delete state.push; } }
 async function giveFile(file) {
+  if (iPhone && file.type === 'text/calendar') { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); return true; } // opened, not shared: only this gives iPhone's own Add to Calendar screen
   if (navigator.canShare?.({ files: [file] }) && matchMedia('(pointer:coarse)').matches) try { await navigator.share({ files: [file] }); return true; } catch { return false; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); return true;
 }
 async function makeCalendar(p, only) {
   const text = R.ics(p, only); if (!text) return toast('There is no date to add yet.');
-  if (!await giveFile(new File([text], 'fern-reminders.ics', { type: 'text/calendar' }))) return toast('Calendar file not saved.');
-  const n = p.remind.period ? R.periodDay(p) : null; if (n !== null) p.remind.made = n; else delete p.remind.made; save(); render(); toast('Open the file to add it to your calendar.');
+  if (!await giveFile(new File([text], 'fern-reminders.ics', { type: 'text/calendar' }))) { render(); return toast('Calendar file not saved.'); }
+  const n = p.remind.period ? R.periodDay(p) : null; if (n !== null) p.remind.made = n; else delete p.remind.made; p.remind.given = true; save(); render(); toast(iPhone ? 'Tap Allow, then Add All.' : 'Open the file to add it to your calendar.');
 }
 /** A calendar cannot follow the prediction, so ask for a new date when it has moved. */
 function calendarNudge(p) {
@@ -553,7 +555,7 @@ const ACT = {
   pweek: b => { const d = document.createElement('div'); d.innerHTML = weekCard(+b.dataset.w, +b.dataset.now); $('#week').replaceWith(d.firstChild); $(`#week [aria-label="${b.getAttribute('aria-label')}"]`).focus(); },
   symcheck: () => symList(), symtopic: b => symTopic(b.dataset.id),
   article: b => openArticle(b.dataset.id),
-  remind: () => openRemind(), recal: () => makeCalendar(P(), true),
+  remind: () => openRemind(), recal: () => makeCalendar(P(), true), calfile: () => makeCalendar(P()),
   pill: () => { const y = scrollY; setLog(today(), 'pill', P().logs[today()]?.pill === 'taken' ? undefined : 'taken'); render(); scrollTo(0, y); },
   testpush: async b => { const q = state.push; b.disabled = true; b.textContent = 'Sending'; let ok = false;
     try { const to = await R.address(q), at = Math.floor(Date.now() / 1000) * 1000; if (to) { const s = await L.schedule(q, await R.seal(q, to, [[at, 'This is a test. Reminders are working.'], ...R.plan(state.profiles)])); q.last = R.plan(state.profiles); q.to = to.endpoint; ok = s[at] >= 200 && s[at] < 300; save(); } } catch { /* reported below */ }
@@ -615,8 +617,8 @@ const FORM = {
   remind: async d => { const p = P(), r = cleanRemind({ ...d, check: 'check' in d, period: 'period' in d, pill: 'pill' in d, details: 'details' in d });
     if (r.by !== 'off' && !r.check && !r.period && !r.pill) return toast('Choose at least one reminder.'); if (r.by !== 'off' && r.pill && r.pack !== 'daily' && !r.packStart) return toast('Add the first day of your current pack.');
     if (r.by === 'push') { if (await Notification.requestPermission() !== 'granted') return toast('Notifications are blocked. Allow them for Fern in your phone settings.'); state.push ||= await R.create(); }
-    p.remind = r; await save(); closeSheet(); if (r.by === 'cal') { await sync(); return makeCalendar(p); }
-    await sync(); if (tab === 'settings') render(); toast(r.by === 'off' ? 'Reminders are off.' : state.push?.err === 'perm' ? 'This device did not allow notifications.' : state.push?.err ? 'Saved. Reminders start once you are online.' : 'Reminders are on.'); },
+    p.remind = r; await save(); closeSheet(); if (r.by === 'cal') { sync(); return makeCalendar(p); } // file first: iPhone only opens the share sheet right after a tap
+    if (r.by === 'push') toast('Turning on notifications.'); await sync(); if (tab === 'settings' && !sheet.open) render(); toast(r.by === 'off' ? 'Reminders are off.' : state.push?.err === 'perm' ? 'This device did not allow notifications.' : state.push?.err === 'slow' ? 'Saved, but notifications are not on yet.' : state.push?.err ? 'Saved. Reminders start once you are online.' : 'Reminders are on.'); },
   new: d => { const p = { id: uid(), name: d.name.trim() || 'Me', goal: d.goal, contraception: d.contraception, logs: {}, pregnancies: [], share: { next: true, phase: true } }; if (d.birthYear) p.birthYear = +d.birthYear; if (d.typicalCycle) p.typicalCycle = +d.typicalCycle; if (young(p)) p.goal = 'track';
     if (d.end && !d.start) return toast('Add the first day of that period too.'); if (d.start) { const bad = fillPeriod(p, d.start, d.end); if (bad) return toast(bad); }
     state.profiles.push(p); state.active = p.id; tab = 'today'; save(); navigator.storage?.persist?.(); render(true); },

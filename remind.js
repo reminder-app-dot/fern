@@ -56,14 +56,17 @@ export async function create() {
   const k = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   return { id: S.b64(rnd(16)), token: S.b64(rnd(32)), jwk: await crypto.subtle.exportKey('jwk', k.privateKey), pub: S.b64(await crypto.subtle.exportKey('raw', k.publicKey)), last: [] };
 }
-/** The phone's own address for notifications. Null if the user has blocked them. */
-export async function address(q) {
+/** The phone's own address for notifications. Null if the user has blocked them. A phone that never answers must not hold up everything else. */
+export function address(q, ms = 20000) { let t; return Promise.race([ask(q), new Promise((_, no) => { t = setTimeout(() => no(Error('slow')), ms); })]).finally(() => clearTimeout(t)); }
+async function ask(q) {
   if (!supported() || Notification.permission !== 'granted') return null;
   const m = (await reg()).pushManager, opt = { userVisibleOnly: true, applicationServerKey: S.unb64(q.pub) }; let s = await m.getSubscription();
   if (s?.options?.applicationServerKey && S.b64(s.options.applicationServerKey) !== q.pub) { await s.unsubscribe(); s = null; }
   s ||= await m.subscribe(opt); const j = s.toJSON(); return { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth };
 }
-export async function forget() { try { const r = await navigator.serviceWorker?.getRegistration(); await (await r?.pushManager?.getSubscription())?.unsubscribe(); } catch { /* nothing to undo */ } }
+/** Gives up after 3 seconds: a phone that never answers must not block deleting data or switching reminders. */
+export const forget = () => Promise.race([drop(), new Promise(ok => setTimeout(ok, 3000))]);
+async function drop() { try { const r = await navigator.serviceWorker?.getRegistration(); await (await r?.pushManager?.getSubscription())?.unsubscribe(); } catch { /* nothing to undo */ } }
 /** What to send now, or null if the relay already has it. Reminders due in the last few minutes stay in, in case the relay has not got to them. */
 export function pending(q, profiles, endpoint, now = Date.now()) {
   const same = (a, b) => a[0] === b[0] && a[1] === b[1], was = q.last || [], next = plan(profiles, now - KEEP).filter(x => x[0] > now || was.some(y => same(x, y)));
