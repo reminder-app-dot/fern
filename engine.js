@@ -14,6 +14,10 @@ const POP = { mean: 29.3, sd: 5.2, within: 2.2 };        // Bull 2019; within on
 const TAIL = 6, GAP = 1.6;                               // fitted to Fehring 2012, see RESEARCH.md
 const AGE_MEAN = [[24, 30.3], [29, 29.9], [34, 29.2], [39, 28.2], [99, 27.4]]; // Bull 2019
 const BLEED = new Set(['bleed', 'light', 'medium', 'heavy']);
+// PMOS (PCOS): longer, less even cycles, and ovulation tests that can be positive without ovulation. These numbers are our own choices.
+const PMOS = { mean: 35, sd: 12, within: 8, lhFloor: 0.15 };
+/** Longest gap treated as one cycle. */
+export const longest = p => p.pmos ? 180 : 90;
 const gauss = (x, m, s) => Math.exp(-0.5 * ((x - m) / s) ** 2);
 // Fatter tails than a bell curve: real cycles surprise more often than one allows.
 const tail = (x, m, s) => (1 + ((x - m) / s) ** 2 / TAIL) ** (-(TAIL + 1) / 2);
@@ -48,11 +52,11 @@ export function cycles(p) {
     const pregnant = preg.some(([s, e]) => s < b.start && e >= a.start);
     const key = `${toISO(a.start)}/${len}`, said = p.gaps?.[key], missed = said === 'missed';
     // Over 90 days is more likely a missed entry than a cycle to average.
-    done.push({ start: a.start, len, bleed: a.end - a.start + 1, usable: !pregnant && !missed && len <= 90, pregnant, key, said, missed });
+    done.push({ start: a.start, len, bleed: a.end - a.start + 1, usable: !pregnant && !missed && len <= longest(p), pregnant, key, said, missed });
   }
-  // About twice the usual length: probably a period nobody logged. Long cycles are expected in perimenopause.
+  // About twice the usual length: probably a period nobody logged. Long cycles are expected in perimenopause and PMOS.
   const us = done.filter(c => c.usable).slice(-12);
-  if (p.goal !== 'peri' && us.length > 2) {
+  if (p.goal !== 'peri' && !p.pmos && us.length > 2) {
     for (const c of us) c.gap = !c.said && c.len >= GAP * median(us.filter(x => x !== c).map(x => x.len));
     // Set it aside until she answers, unless long cycles keep happening, which makes them her real pattern.
     const g = us.filter(c => c.gap); if (g.length === 1 || g.length <= us.length / 4) for (const c of g) c.aside = true;
@@ -64,11 +68,11 @@ export function cycles(p) {
 export function cycleModel(p, today) {
   const xs = cycles(p).done.filter(c => c.usable && !c.aside).slice(-12).map(c => c.len);
   const a = age(p, today), n = xs.length;
-  const prior = p.typicalCycle || (a ? AGE_MEAN.find(([m]) => a <= m)[1] : POP.mean);
+  const prior = p.typicalCycle || (p.pmos ? PMOS.mean : a ? AGE_MEAN.find(([m]) => a <= m)[1] : POP.mean);
   const m = (prior + xs.reduce((x, y) => x + y, 0)) / (1 + n);
-  if (!n) return { n, mean: m, sd: p.typicalCycle ? 4 : POP.sd, xs };
+  if (!n) return { n, mean: m, sd: p.pmos ? PMOS.sd : p.typicalCycle ? 4 : POP.sd, xs };
   const xm = mean(xs), ss = xs.reduce((s, x) => s + (x - xm) ** 2, 0);
-  const s2 = (3 * POP.within ** 2 + ss) / (3 + Math.max(0, n - 1));
+  const s2 = (3 * (p.pmos ? PMOS : POP).within ** 2 + ss) / (3 + Math.max(0, n - 1));
   return { n, mean: m, sd: Math.sqrt(s2 * (1 + 1 / (1 + n))), xs };
 }
 
@@ -76,7 +80,7 @@ export function cycleModel(p, today) {
 export function lutealModel(p) {
   const xs = [];
   for (const c of cycles(p).done.filter(c => c.usable && !c.aside).slice(-12)) {
-    const e = evidence(p, c.start, c.start + c.len - 1).find(e => e.kind !== 'Egg-white mucus'); if (!e) continue;
+    const e = evidence(p, c.start, c.start + c.len - 1).find(e => e.kind !== 'Egg-white mucus' && !e.floor); if (!e) continue;
     const lu = c.len - (e.day - c.start + 1); if (lu >= LUTEAL.min && lu <= LUTEAL.max) xs.push(lu);
   }
   const n = xs.length; if (!n) return { n, mean: LUTEAL.mean, sd: LUTEAL.sd };
@@ -96,19 +100,19 @@ export function tempShift(logs, start, today) {
 }
 
 export function evidence(p, start, today) {
-  const ev = []; let lh = null, egg = null, sure = null;
+  const ev = []; let lh = null, lhLast = null, egg = null, sure = null;
   for (let d = start; d <= today; d++) {
     const l = p.logs[toISO(d)]; if (!l) continue;
-    if (l.lh === 'positive' && lh === null) lh = d;
+    if (l.lh === 'positive') { if (lh === null || p.pmos && d - lhLast > 2) lh = d; lhLast = d; } // with PMOS, only the latest run counts
     if (l.mucus === 'eggwhite') egg = d;
     if (l.ovulation) sure = d;
   }
   if (sure !== null) return [{ kind: 'You marked ovulation', day: sure, sd: 0.4 }];
-  if (lh !== null) ev.push({ kind: 'Positive ovulation test', day: lh + 1, sd: 0.9 });
+  if (lh !== null) ev.push({ kind: 'Positive ovulation test', day: lh + 1, sd: 0.9, ...(p.pmos && { floor: PMOS.lhFloor }) });
   const ts = tempShift(p.logs, start, today);
   if (ts !== null) ev.push({ kind: 'Temperature rise', day: ts, sd: 1.3 });
   if (egg !== null) ev.push({ kind: 'Egg-white mucus', day: egg, sd: 2.5 });
-  return ev;
+  return p.pmos ? ev.sort((a, b) => (a.floor || 0) - (b.floor || 0)) : ev; // a temperature rise outranks a test
 }
 
 export const paused = p => ['hormonal', 'breastfeeding'].includes(p.contraception) ? p.contraception : null;
@@ -123,10 +127,10 @@ export function forecast(p, todayIso) {
   const start = c.current.start, cd = today - start + 1, m = cycleModel(p, todayIso), lut = lutealModel(p);
   const ev = evidence(p, start, today), ov = new Map(), next = new Map();
   let total = 0;
-  for (let L = Math.max(15, cd); L <= 90; L++) for (let lu = LUTEAL.min; lu <= LUTEAL.max; lu++) {
+  for (let L = Math.max(15, cd); L <= longest(p); L++) for (let lu = LUTEAL.min; lu <= LUTEAL.max; lu++) {
     const o = L - lu; if (o < 5) continue;
     let w = tail(L, m.mean, m.sd) * gauss(lu, lut.mean, lut.sd);
-    for (const e of ev) w *= gauss(start + o - 1, e.day, e.sd) + 1e-6; // floor: evidence can be wrong
+    for (const e of ev) w *= gauss(start + o - 1, e.day, e.sd) + (e.floor || 1e-6); // floor: evidence can be wrong
     if (!w) continue;
     total += w; ov.set(o, (ov.get(o) || 0) + w); next.set(L, (next.get(L) || 0) + w);
   }
@@ -169,7 +173,10 @@ export function phase(p, f, todayIso) {
   if (!f || f.overdue) return null;
   const t = toN(todayIso);
   if (f.window && t >= f.window.lo && t <= f.window.hi) return 'Likely fertile days';
-  return f.window && t < f.window.lo ? 'Before ovulation' : 'After ovulation';
+  if (!f.window) return null;
+  if (t < f.window.lo) return 'Before ovulation';
+  // With PMOS, a test or the calendar alone cannot say that ovulation happened.
+  return !p.pmos || f.ev.some(e => !e.floor && e.kind !== 'Egg-white mucus') ? 'After ovulation' : null;
 }
 
 /** STRAW+10 bleeding pattern: cycle lengths 7+ days apart, more than once in ten cycles, then a gap of 60+ days, then 12 months. */
@@ -230,18 +237,30 @@ export function checks(p, todayIso) {
   if (!paused(p) && p.goal !== 'peri') {
     const xs = c.done.filter(x => x.usable).slice(-6).map(x => x.len);
     if (xs.some(x => x < 21)) add('short', 'A cycle was shorter than 3 weeks.', 'healthdirect');
-    if (xs.some(x => x > 60)) add('far', 'Periods were more than 2 months apart.', 'healthdirect');
-    if (c.current && today - c.current.start >= 90) add('none', 'No period logged for 3 months or more.', 'healthdirect');
-    if (xs.length >= 3 && a >= 18 && a <= 45) {
+    if (!p.pmos && xs.some(x => x > 60)) add('far', 'Periods were more than 2 months apart.', 'healthdirect');
+    if (c.current && today - c.current.start >= 90) add('none', p.pmos ? 'No period logged for 3 months or more. Ask even if long gaps are usual for you with PMOS.' : 'No period logged for 3 months or more.', 'healthdirect');
+    if (!p.pmos && xs.length >= 3 && a >= 18 && a <= 45) {
       const spread = Math.max(...xs) - Math.min(...xs), lim = a >= 26 && a <= 41 ? 7 : 9;
       if (spread > lim) add('vary', `Your recent cycles vary by ${spread} days. Up to ${lim} is typical at your age.`, 'FIGO');
     }
   }
-  if (p.goal === 'conceive' && p.tryingSince) {
+  if (p.goal === 'conceive' && p.pmos) add('pmostry', 'You have PMOS and are trying for a baby. You can ask for help now, without waiting to see how it goes.', 'healthdirect');
+  else if (p.goal === 'conceive' && p.tryingSince) {
     const mo = (today - toN(p.tryingSince)) / 30.44;
     if (a >= 35 ? mo >= 6 : mo >= 12) add('trying', `You have been trying for ${Math.floor(mo)} months. That is a good time to ask for a fertility check.`, 'ASRM');
   }
   return out;
+}
+
+/** What a doctor is likely to ask about PMOS, from the last 12 months of logs. */
+export function pmosSummary(p, todayIso) {
+  const today = toN(todayIso), c = cycles(p), from = today - 365, yr = c.done.filter(x => x.start + x.len > from && !x.pregnant && !x.missed);
+  const open = c.current && !activePregnancy(p) ? today - c.current.start : 0;
+  return {
+    periods: c.periods.filter(e => e.start > from).length, full: !!c.periods.length && c.periods[0].start <= from,
+    long: yr.filter(x => x.len > 35).length, of: yr.length, longest: Math.max(open, ...yr.map(x => x.len)),
+    temps: yr.filter(x => tempShift(p.logs, x.start, x.start + x.len - 1) !== null).length
+  };
 }
 
 export const activePregnancy = p => (p.pregnancies || []).find(x => !x.ended) || null;

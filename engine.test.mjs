@@ -107,3 +107,31 @@ test('track record replays only what was known at the time', () => {
   assert.equal(E.trackRecord(mk(every('2026-01-01', [28, 28]))), null);
   const r = E.trackRecord(mk(every('2026-01-01', [28, 28, 28, 28, 34]))); assert.equal(r.length, 4); assert.ok(r.at(-1).off >= 5); assert.ok(Math.abs(r[0].off) <= 1);
 });
+
+const PM = every('2025-06-01', [38, 52, 41, 65, 36]);
+test('PMOS: long cycles stay in, ranges widen, no repeat prompts about irregular cycles', () => {
+  const one = mk(every('2026-01-01', [35, 36, 60, 38])), t = '2026-06-19', w = q => { const f = E.forecast(q, t); return f.next.hi - f.next.lo; };
+  assert.ok(E.openGap(one)); const q = { ...one, pmos: true }; assert.equal(E.openGap(q), null); assert.ok(w(q) > w(one) + 8, `${w(one)} ${w(q)}`);
+  const p = mk(PM, { birthYear: 1996 }), ids = q => E.checks(q, PM.at(-1)).map(c => c.id);
+  assert.ok(ids(p).includes('far') && ids(p).includes('vary')); assert.deepEqual(ids({ ...p, pmos: true }), []);
+  assert.ok(E.checks({ ...p, pmos: true }, E.toISO(E.toN(PM.at(-1)) + 95)).some(c => c.id === 'none'));
+  assert.ok(E.cycles(mk(every('2025-01-01', [120, 40]), { pmos: true })).done[0].usable);
+});
+test('PMOS: a positive test narrows less, the latest run counts, and a temperature rise outranks it', () => {
+  const p = mk(PM), s = E.toN(PM.at(-1)), t = E.toISO(s + 30), w = q => { const f = E.forecast(q, t); return f.ovulation.hi - f.ovulation.lo; };
+  p.logs[E.toISO(s + 12)] = { lh: 'positive' }; p.logs[E.toISO(s + 25)] = { lh: 'positive' };
+  assert.equal(E.evidence(p, s, s + 30)[0].day, s + 13); assert.equal(E.evidence({ ...p, pmos: true }, s, s + 30)[0].day, s + 26);
+  assert.ok(w({ ...p, pmos: true }) > w(p) + 3);
+  for (let i = 5; i < 24; i++) (p.logs[E.toISO(s + i)] ||= {}).temp = i < 18 ? 36.3 : 36.7;
+  assert.equal(E.evidence({ ...p, pmos: true }, s, s + 30)[0].kind, 'Temperature rise');
+});
+test('PMOS: doctor summary counts, and the early fertility prompt', () => {
+  const r = E.pmosSummary(mk(PM, { pmos: true }), E.toISO(E.toN(PM.at(-1)) + 5)); assert.deepEqual([r.periods, r.long, r.of, r.longest, r.temps], [6, 5, 5, 65, 0]);
+  assert.ok(E.checks({ ...mk(PM), pmos: true, goal: 'conceive' }, PM.at(-1)).some(c => c.id === 'pmostry'));
+});
+
+test('PMOS: only a temperature rise or a doctor can say ovulation has passed', () => {
+  const p = mk(PM, { pmos: true }), s = E.toN(PM.at(-1)), t = E.toISO(s + 45), ph = () => E.phase(p, E.forecast(p, t), t);
+  p.logs[E.toISO(s + 14)] = { lh: 'positive' }; assert.notEqual(ph(), 'After ovulation');
+  p.logs[E.toISO(s + 15)] = { ovulation: 'yes' }; const e = E.toISO(s + 24); assert.equal(E.phase(p, E.forecast(p, e), e), 'After ovulation');
+});
