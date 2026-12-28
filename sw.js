@@ -1,5 +1,5 @@
 // Network first, so updates arrive; cache as the offline fallback.
-const C = 'fern-6', FILES = ['./', 'index.html', 'app.js', 'engine.js', 'store.js', 'live.js', 'remind.js', 'care.js', 'art.js', 'style.css', 'icon.png', 'manifest.webmanifest'];
+const C = 'fern-7', FILES = ['./', 'index.html', 'app.js', 'engine.js', 'store.js', 'live.js', 'remind.js', 'care.js', 'art.js', 'motion.js', 'style.css', 'icon.png', 'manifest.webmanifest'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('fern-') && x !== C).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => { if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin || new URL(e.request.url).pathname.match(/^\/(s|r|dev)\//)) return;

@@ -2,7 +2,8 @@ import * as E from './engine.js';
 import * as S from './store.js';
 import * as L from './live.js';
 import { WEEKS, FACTS, CHECKS, PERI, STAGES, PERI_SRC, ARTICLES, QUIZ } from './care.js';
-import { art, baby } from './art.js';
+import { art, baby, icon } from './art.js';
+import * as M from './motion.js';
 import * as R from './remind.js';
 
 const $ = s => document.querySelector(s), app = $('#app'), sheet = $('#sheet');
@@ -50,17 +51,21 @@ const card = (h, body) => `<section class="card">${h ? `<h2>${h}</h2>` : ''}${bo
 /* ---------- Look ---------- */
 // Kept outside the encrypted data so the lock screen matches. It says nothing about health.
 const dark = matchMedia('(prefers-color-scheme:dark)');
-function theme() { let v = 'light'; try { v = localStorage.getItem('fern-theme') || 'light'; } catch { /* storage blocked */ } const on = v === 'dark' || v === 'auto' && dark.matches; document.documentElement.dataset.theme = on ? 'dark' : 'light'; $('meta[name=theme-color]').content = on ? '#2a1d23' : '#fbeef0'; return v; }
+function theme() { let v = 'light'; try { v = localStorage.getItem('fern-theme') || 'light'; } catch { /* storage blocked */ } const on = v === 'dark' || v === 'auto' && dark.matches; document.documentElement.dataset.theme = on ? 'dark' : 'light'; $('meta[name=theme-color]').content = on ? '#3a252d' : '#fbe6ea'; return v; }
 theme(); dark.addEventListener('change', theme);
 
 /* ---------- Today ---------- */
-const arc = (a, b, r = 92) => { const q = x => { const t = (8 + x * 344 - 90) * Math.PI / 180; return `${(110 + r * Math.cos(t)).toFixed(1)} ${(110 + r * Math.sin(t)).toFixed(1)}`; }; return `M${q(a)}A${r} ${r} 0 ${(b - a) * 344 > 180 ? 1 : 0} 1 ${q(b)}`; };
+const arc = (a, b, r = 92) => { const q = x => { const t = (x * 360 - 90) * Math.PI / 180; return `${(110 + r * Math.cos(t)).toFixed(1)} ${(110 + r * Math.sin(t)).toFixed(1)}`; }; return `M${q(a)}A${r} ${r} 0 ${(b - a) * 360 > 180 ? 1 : 0} 1 ${q(b)}`; };
 /** The whole cycle as a circle. `segs` are [class, first day, last day], counted from 0. */
 function ring(len, segs, at, label, inner) {
-  const c = v => Math.min(1, Math.max(0, v / len)), t = (8 + c(at + .5) * 344 - 90) * Math.PI / 180;
-  return `<div class="ring"><svg viewBox="0 0 220 220" role="img" aria-label="${esc(label)}"><path class="rt" d="${arc(0, 1)}"/>${segs.filter(([, a, b]) => b >= a).map(([k, a, b]) => `<path class="${k}" d="${arc(c(a), c(b + 1))}"/>`).join('')}<circle class="rn" cx="${110 + 92 * Math.cos(t)}" cy="${110 + 92 * Math.sin(t)}" r="11"/></svg><div class="rin">${inner}</div></div>`;
+  const c = v => Math.min(1, Math.max(0, v / len)), deg = c(at + .5) * 360, cap = .0145, day = (x, r = 92) => { const t = (x * 360 - 90) * Math.PI / 180; return `${(110 + r * Math.cos(t)).toFixed(1)} ${(110 + r * Math.sin(t)).toFixed(1)}`; };
+  const runs = []; for (const [k, x, y] of segs.filter(([, x, y]) => y >= x)) { const l = runs.at(-1); if (l && l[0] === k && x <= l[2] + 1) l[2] = Math.max(l[2], y); else runs.push([k, x, y]); }
+  // Rounded ends reach past the line, so each stretch is drawn a little short.
+  const seg = ([k, x, y]) => { let p = c(x) + cap, q = c(y + 1) - cap; if (q - p < .001) { p = (c(x) + c(y + 1)) / 2; q = p + .001; } return `<path class="${k}" d="${arc(p, q)}"/>`; };
+  const dots = len <= 70 ? `<path class="rd" d="${Array.from({ length: len }, (_, n) => `M${day((n + .5) / len)}h0`).join('')}"/>` : '';
+  return `<div class="ring"><svg viewBox="0 0 220 220" role="img" aria-label="${esc(label)}"><defs><linearGradient id="gp" gradientUnits="userSpaceOnUse" x1="118" y1="10" x2="195" y2="110"><stop class="s1" offset="0"/><stop class="s2" offset="1"/></linearGradient><linearGradient id="gx" gradientUnits="userSpaceOnUse" x1="20" y1="125" x2="100" y2="12"><stop class="s3" offset="0"/><stop class="s4" offset="1"/></linearGradient><linearGradient id="gf" gradientUnits="userSpaceOnUse" x1="200" y1="90" x2="60" y2="200"><stop class="s5" offset="0"/><stop class="s6" offset="1"/></linearGradient></defs><circle class="rt" cx="110" cy="110" r="92"/><path class="r1" d="M110 32v5"/>${dots}${runs.map(seg).join('')}<g transform="rotate(${deg.toFixed(1)} 110 110)"><g class="hand"><circle class="rs" cx="110" cy="18" r="14"/><circle class="rs" cx="110" cy="18" r="12.6"/><circle class="rn" cx="110" cy="18" r="11.5"/><circle class="rc" cx="110" cy="18" r="4"/></g></g></svg><div class="rin">${inner}</div></div>`;
 }
-const hero = ([a, b], sub, pic = '') => `${pic}<h1><small>${a}</small> ${b}</h1><p class="soft small">${sub}</p>`;
+const hero = ([a, b], sub, pic = '') => `${pic}<h1${b.length < 10 ? ' class="xl"' : ''}><small>${a}</small> ${b}</h1><p class="soft small">${sub}</p>`;
 /** Marks for one day, shared by the week strip and the calendar. */
 function mark(p, f, n) {
   const l = p.logs[E.toISO(n)], t = E.toN(today()), per = E.isBleed(l), ok = f && !f.overdue, pp = ok && !per && n > t && n >= f.next.lo && n <= f.next.hi, fe = ok && showFertility(p) && f.window && n >= f.window.lo && n <= f.window.hi && !per, has = l && Object.keys(l).some(k => k !== 'u' && !(k === 'flow' && per));
@@ -70,7 +75,7 @@ function week(p, f) {
   const t = E.toN(today());
   return `<div class="cal week">${[-4, -3, -2, -1, 0, 1, 2].map(i => { const n = t + i, m = mark(p, f, n); return `<div><span aria-hidden="true">${i ? fmt(n, { weekday: 'short' }) : 'Today'}</span><button class="${m.cls}" data-act="log" data-date="${E.toISO(n)}" aria-label="${m.label}" ${i > 0 ? 'disabled' : ''}>${fmt(n, { day: 'numeric' })}</button></div>`; }).join('')}</div>`;
 }
-const tile = (h, body, cls = '', pic = '') => `<li class="tile ${cls}"><h3>${h}</h3>${body}${art(pic)}</li>`;
+const tile = (h, body, cls = '', pic = '') => `<li class="tile ${cls}"><span class="badge">${art(pic)}</span><h3>${h}</h3>${body}</li>`;
 const PAIN_TIP = '<p>Heat and gentle exercise both eased period pain in a review of 23 trials.</p><p class="small"><a href="https://doi.org/10.1186/s12906-019-2433-8" rel="noreferrer">Armour 2019</a></p>';
 function tiles(p, f) {
   const t = E.toN(today()), out = [], l = p.logs[today()] || {}, ph = E.phase(p, f, today()), soon = f && !f.overdue && t >= f.next.lo - 7 && !E.isBleed(l), feel = [...(l.symptoms || []), ...(l.mood || [])];
@@ -78,9 +83,9 @@ function tiles(p, f) {
   const pat = f && !f.overdue && E.pattern(p, f.cd); if (pat) out.push(tile('Your pattern', `<p><strong>${esc(pat.name)}</strong> around this point in ${pat.hits} of your last ${pat.of} cycles.</p>`, 'b', 'pattern'));
   if (E.isBleed(l) || (l.symptoms || []).includes('Cramps')) out.push(tile('Easing cramps', PAIN_TIP, 'c', 'heat'));
   else if (soon) out.push(tile('Before your period', '<p>Some people notice changes in mood or body in the days before a period. Logging them shows whether you have a pattern.</p><p class="small"><a href="https://www.healthdirect.gov.au/premenstrual-syndrome-pms" rel="noreferrer">healthdirect on PMS</a></p>', 'c', 'calendar'));
-  if (showFertility(p) && ph === 'Likely fertile days') out.push(tile('Why these days', '<p>Pregnancy is possible from sex on about six days: the five before ovulation and the day itself.</p><p class="small"><a href="https://doi.org/10.1056/NEJM199512073332301" rel="noreferrer">Wilcox 1995</a></p>', 'd', 'bloom'));
+  if (showFertility(p) && ph === 'Likely fertile days') out.push(tile('Why these days', '<p>Pregnancy is possible from sex on about six days: the five before ovulation and the day itself.</p><p class="small"><a href="https://doi.org/10.1056/NEJM199512073332301" rel="noreferrer">Wilcox 1995</a></p>', 'd', 'flower'));
   else if (ph && ph !== 'Period') out.push(tile('Why dates move', '<p>Most of the difference between cycles comes from the days before ovulation, so your next period is a range, not a date.</p><p class="small"><a href="https://doi.org/10.1038/s41746-019-0152-7" rel="noreferrer">Bull 2019</a></p>', 'd', 'calendar'));
-  const fact = FACTS[t % FACTS.length]; out.push(tile('Today’s fact', `<p>${fact[0]}</p><p class="small"><a href="${fact[2]}" rel="noreferrer">${fact[1]}</a></p>`, 'b', 'leaf'));
+  const fact = FACTS[t % FACTS.length]; out.push(tile('Today’s fact', `<p>${fact[0]}</p><p class="small"><a href="${fact[2]}" rel="noreferrer">${fact[1]}</a></p>`, 'b', 'sprig'));
   const rd = readable()[t % readable().length]; out.push(tile('Worth a read', `<p>${rd.t}</p><button class="btn" data-act="article" data-id="${rd.id}">Read</button>`, 'd', 'book'));
   out.push(tile('Something not right?', '<p>Check whether your symptoms are worth a doctor’s visit.</p><button class="btn" data-act="symcheck">Check symptoms</button>', 'a', 'care'));
   return `<ul class="tiles" tabindex="0" aria-label="For today">${out.join('')}</ul>`;
@@ -166,7 +171,7 @@ function backupNudge() {
 }
 function weekCard(w, now = w) {
   const x = WEEKS[w]; if (!x) return '';
-  return `<section class="card" id="week"><div class="top"><button class="btn" data-act="pweek" data-w="${w - 1}" data-now="${now}" aria-label="Previous week" ${WEEKS[w - 1] ? '' : 'disabled'}>‹</button><h2>Week ${w}${w === now ? '' : w < now ? ', past' : ', ahead'}</h2><button class="btn" data-act="pweek" data-w="${w + 1}" data-now="${now}" aria-label="Next week" ${WEEKS[w + 1] ? '' : 'disabled'}>›</button></div><div class="pic">${baby(w)}</div><p class="small soft mid">A simple drawing, not to scale</p><h3>Your baby</h3><p>${x[0]}</p><h3>You</h3><p>${x[1]}</p><p class="small"><a href="https://www.pregnancybirthbaby.org.au/pregnancy-at-week-${w}" target="_blank" rel="noreferrer">More on week ${w} from Pregnancy, Birth and Baby</a></p></section>`;
+  return `<section class="card" id="week"><div class="top"><button class="btn" data-act="pweek" data-w="${w - 1}" data-now="${now}" aria-label="Previous week" ${WEEKS[w - 1] ? '' : 'disabled'}>${icon('left')}</button><h2>Week ${w}${w === now ? '' : w < now ? ', past' : ', ahead'}</h2><button class="btn" data-act="pweek" data-w="${w + 1}" data-now="${now}" aria-label="Next week" ${WEEKS[w + 1] ? '' : 'disabled'}>${icon('right')}</button></div><div class="pic">${baby(w)}</div><p class="small soft mid">A simple drawing, not to scale</p><h3>Your baby</h3><p>${x[0]}</p><h3>You</h3><p>${x[1]}</p><p class="small"><a href="https://www.pregnancybirthbaby.org.au/pregnancy-at-week-${w}" target="_blank" rel="noreferrer">More on week ${w} from Pregnancy, Birth and Baby</a></p></section>`;
 }
 function viewPregnant(p) {
   const g = E.pregnancy(p, today()), left = g.due - E.toN(today());
@@ -194,7 +199,7 @@ function viewCalendar() {
     const n = first + i, k = mark(p, f, n);
     g += `<button class="${k.cls}" data-act="${editing ? 'toggle' : 'log'}" data-date="${E.toISO(n)}" aria-label="${k.label}" ${n > t ? 'disabled' : ''}>${i + 1}</button>`;
   }
-  return `${sw}<div class="top"><button class="btn" data-act="month" data-by="-1" aria-label="Previous month">‹</button><h1>${fmt(first, { month: 'long', year: 'numeric' })}</h1><button class="btn" data-act="month" data-by="1" aria-label="Next month">›</button></div>
+  return `${sw}<div class="top"><button class="btn" data-act="month" data-by="-1" aria-label="Previous month">${icon('left')}</button><h1>${fmt(first, { month: 'long', year: 'numeric' })}</h1><button class="btn" data-act="month" data-by="1" aria-label="Next month">${icon('right')}</button></div>
   ${card('', `<div class="cal">${g}</div><div class="key"><span><i class="k1"></i>Period</span>${ok ? '<span><i class="k2"></i>Period may start</span>' : ''}${fert ? '<span><i class="k3"></i>Likely fertile</span>' : ''}<span>Dot: other notes</span></div>`)}
   <p class="soft small" role="status">${editing ? 'Tap each day you had your period. Tap again to clear it.' : 'Tap a day to add or change its log.'}</p>${preg ? '' : `<button class="btn wide ${editing ? 'pri' : 'per'}" data-act="editdays">${editing ? 'Done' : 'Edit period days'}</button>`}`;
 }
@@ -205,7 +210,7 @@ function viewYear(p, f) {
     for (let i = 0; i < len; i++) { const k = mark(p, f, first + i).cls.split(' '), on = ['per', 'pp', 'fe'].find(x => k.includes(x)) || ''; if (on === 'per') n++; c += `<rect class="y ${on} ${first + i === t ? 'yt' : ''}" x="${((i + pad) % 7) * 14 + 1.5}" y="${Math.floor((i + pad) / 7) * 14 + 1.5}" width="11" height="11" rx="5.5"/>`; }
     h += `<button class="mon" data-act="gomonth" data-m="${y}-${String(m + 1).padStart(2, '0')}" aria-label="${fmt(first, { month: 'long', year: 'numeric' })}, ${plural(n, 'period day')}"><strong>${fmt(first, { month: 'short' })}</strong><svg viewBox="0 0 98 84" aria-hidden="true">${c}</svg></button>`;
   }
-  return `<div class="top"><button class="btn" data-act="month" data-by="-12" aria-label="Previous year">‹</button><h1>${y}</h1><button class="btn" data-act="month" data-by="12" aria-label="Next year">›</button></div>${card('', `<div class="year">${h}</div>`)}<p class="soft small">Tap a month to open it.</p>`;
+  return `<div class="top"><button class="btn" data-act="month" data-by="-12" aria-label="Previous year">${icon('left')}</button><h1>${y}</h1><button class="btn" data-act="month" data-by="12" aria-label="Next year">${icon('right')}</button></div>${card('', `<div class="year">${h}</div>`)}<p class="soft small">Tap a month to open it.</p>`;
 }
 
 /* ---------- Log sheet ---------- */
@@ -215,7 +220,7 @@ function chips(field, list, cur, multi, cls = '') {
 function openLog(d) {
   sheetDate = d; const p = P(), l = p.logs[d] || {}, adult = !young(p), groups = [...GROUPS.map(([g, x]) => [g, x.filter(s => adult || !ADULT.includes(s))]), ...(p.custom?.length ? [['Your own', p.custom]] : [])];
   const preg = !!E.activePregnancy(p), pos = sheet.scrollTop, was = sheet.open;
-  sheet.innerHTML = `<div class="shh"><button class="btn" data-act="shift" data-by="-1" aria-label="Previous day">‹</button><h2 id="sheet-title">${d === today() ? 'Today' : fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}</h2><button class="btn" data-act="shift" data-by="1" aria-label="Next day" ${d >= today() ? 'disabled' : ''}>›</button></div>
+  sheet.innerHTML = `<div class="shh"><button class="btn" data-act="shift" data-by="-1" aria-label="Previous day">${icon('left')}</button><h2 id="sheet-title" tabindex="-1" autofocus>${d === today() ? 'Today' : fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}</h2><button class="btn" data-act="shift" data-by="1" aria-label="Next day" ${d >= today() ? 'disabled' : ''}>${icon('right')}</button></div>
   <div class="sh">${preg && l.flow ? '<p class="note"><strong>Bleeding in pregnancy: contact your midwife, doctor or hospital immediately.</strong></p>' : ''}
   <h3>Bleeding</h3>${chips('flow', FLOW, l.flow, false, 'p')}
   <h3>Symptoms</h3><div class="find"><input id="custom" type="search" maxlength="30" autocomplete="off" enterkeyhint="done" aria-label="Find or add a symptom" placeholder="Find or add a symptom"><button class="btn" data-act="addsym">Add</button></div>
@@ -225,7 +230,7 @@ function openLog(d) {
   <h3>Energy</h3>${chips('energy', ENERGY, l.energy)}
   <details ${l.sleep || l.water || l.weight ? 'open' : ''}><summary>Sleep, water${grown(p) ? ' and weight' : ''}</summary>
   <label class="f">Sleep, hours<input data-in="sleep" type="number" inputmode="decimal" step="0.25" min="0" max="24" value="${esc(l.sleep)}"></label>
-  <div class="top"><span><strong>Water</strong>, glasses</span><span class="step"><button class="btn" data-act="water" data-by="-1" aria-label="One glass less">−</button><output id="water">${l.water || 0}</output><button class="btn" data-act="water" data-by="1" aria-label="One glass more">+</button></span></div>
+  <div class="top"><span><strong>Water</strong>, glasses</span><span class="step"><button class="btn" data-act="water" data-by="-1" aria-label="One glass less">${icon('minus')}</button><output id="water">${l.water || 0}</output><button class="btn" data-act="water" data-by="1" aria-label="One glass more">${icon('plus')}</button></span></div>
   ${grown(p) ? `<label class="f">Weight, kg<small>Optional. Never shared</small><input data-in="weight" type="number" inputmode="decimal" step="0.1" min="30" max="300" value="${esc(l.weight)}"></label>` : ''}</details>
   <h3>Things that can shift a cycle</h3>${chips('factors', FACTORS, l.factors, true)}
   ${adult ? `<h3>Sex</h3>${chips('sex', [['protected', 'Protected'], ['unprotected', 'Unprotected']], l.sex)}` : ''}
@@ -242,7 +247,7 @@ function openLog(d) {
   if (!was) sheet.showModal(); else sheet.scrollTop = pos;
 }
 function setLog(d, k, v) { const l = P().logs[d] ||= {}; if (v === undefined || v === '' || (Array.isArray(v) && !v.length)) delete l[k]; else l[k] = v; l.u = Date.now(); if (Object.keys(l).length === 1) delete P().logs[d]; save(); }
-function dialog(title, body) { sheetDate = null; sheet.innerHTML = `<div class="shh"><h2 id="sheet-title">${title}</h2><button class="btn" data-act="close">Close</button></div><div class="sh">${body}</div>`; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
+function dialog(title, body) { sheetDate = null; sheet.innerHTML = `<div class="shh"><h2 id="sheet-title" tabindex="-1" autofocus>${title}</h2><button class="btn" data-act="close">Close</button></div><div class="sh">${body}</div>`; if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0; }
 
 /* ---------- Symptom check ---------- */
 // Answers stay on screen only; nothing here is saved or shared.
@@ -252,7 +257,7 @@ function symList() {
 }
 function symTopic(id) {
   const c = CHECKS.find(x => x.id === id), kid = young(P());
-  dialog(c.name, `<p>Tick anything that is true for you.</p>${c.signs.filter(x => !kid || !x[2]).map(([lv, t]) => `<label class="tog"><input type="checkbox" data-sym="${lv}"><span>${t}</span></label>`).join('')}<div id="symres" role="status">${symResult(c, 0)}</div><p class="small soft">Your answers are not saved. From healthdirect: ${c.src.map(([n, u]) => `<a href="${u}" target="_blank" rel="noreferrer">${n}</a>`).join(', ')}.</p><button class="btn wide" data-act="symcheck">Check something else</button>`);
+  dialog(c.name, `<p>Tick anything that is true for you.</p>${c.signs.filter(x => !kid || !x[2]).map(([lv, t]) => `<label class="tog"><input type="checkbox" switch data-sym="${lv}"><span>${t}</span></label>`).join('')}<div id="symres" role="status">${symResult(c, 0)}</div><p class="small soft">Your answers are not saved. From healthdirect: ${c.src.map(([n, u]) => `<a href="${u}" target="_blank" rel="noreferrer">${n}</a>`).join(', ')}.</p><button class="btn wide" data-act="symcheck">Check something else</button>`);
   sheet.querySelector('#symres').dataset.id = id;
 }
 function symResult(c, lv) {
@@ -285,7 +290,7 @@ function periCard(p) {
 
 /* ---------- Articles ---------- */
 const readable = () => ARTICLES.filter(a => !a.adult || !young(P()));
-const learnCard = () => card('Learn', `<ul class="plain learn">${readable().map(a => `<li><button data-act="article" data-id="${a.id}">${art(a.pic)}<span>${a.t}</span></button></li>`).join('')}</ul>`);
+const learnCard = () => card('Learn', `<ul class="plain learn">${readable().map(a => `<li><button data-act="article" data-id="${a.id}"><span class="badge">${art({ leaf: 'sprig', bloom: 'flower', bud: 'sprig', period: 'drop' }[a.pic] || a.pic)}</span><span>${a.t}</span>${icon('right', 'go')}</button></li>`).join('')}</ul>`);
 function openArticle(id) {
   const a = readable().find(x => x.id === id); if (!a) return;
   dialog(a.t, `<div class="pic">${art(a.pic)}</div>${a.p.map(x => `<p>${x}</p>`).join('')}<p class="small soft">General information, not medical advice. Sources: ${a.s.map(([n, u]) => `<a href="${u}" target="_blank" rel="noreferrer">${n}</a>`).join(', ')}.</p>`);
@@ -359,7 +364,7 @@ function payload(p) {
 }
 function viewPartner() {
   const p = P(), s = p.share || {}, got = state.received || [];
-  const mine = young(p) ? '' : card(`Share from ${esc(p.name)}`, `<p>You choose what goes in. Sex, tests, temperature, intimate symptoms and private notes are never shared.</p>${SHARE.map(([k, t, d]) => `<label class="tog"><input type="checkbox" data-share="${k}" ${s[k] ? 'checked' : ''}><span>${t}<small>${d}</small></span></label>`).join('')}
+  const mine = young(p) ? '' : card(`Share from ${esc(p.name)}`, `<p>You choose what goes in. Sex, tests, temperature, intimate symptoms and private notes are never shared.</p>${SHARE.map(([k, t, d]) => `<label class="tog"><input type="checkbox" switch data-share="${k}" ${s[k] ? 'checked' : ''}><span>${t}<small>${d}</small></span></label>`).join('')}
   <label class="f">What helps me<small>In your own words, for your partner to see</small><textarea data-prof="helps" rows="3" maxlength="500">${esc(p.helps)}</textarea></label>
   <button class="btn wide" data-act="preview">Preview what they see</button>
   ${p.live ? `<div class="live"><p><strong>Sharing is on.</strong> Changes reach your partner automatically.</p><p class="small soft" id="syncline">${syncLine(p)}</p></div><button class="btn pri wide" data-act="showlink">Show link and code</button><button class="btn wide bad" data-act="stopshare">Stop sharing</button>` : '<button class="btn pri wide" data-act="startshare">Start sharing</button><p class="small soft">What you tick is encrypted on this phone, then kept on an online relay that cannot read it. Stop at any time.</p>'}`);
@@ -462,7 +467,7 @@ function remindCard(p) {
   return card('Reminders', `${on ? `<ul class="plain">${list.map(x => `<li>${x}</li>`).join('')}</ul><p class="small soft" id="remindline">${line}</p>` : '<p>Get a nudge to log, take a pill or expect your period.</p>'}<button class="btn wide" data-act="remind">${on ? 'Change reminders' : 'Set up reminders'}</button>${on && r.by === 'cal' ? `<button class="btn wide" data-act="calfile">${r.given ? 'Add to calendar again' : 'Add to calendar'}</button>` : ''}${on && r.by === 'push' && q?.to && !q.err ? '<button class="btn wide" data-act="testpush">Send a test</button>' : ''}`);
 }
 function openRemind() {
-  const p = P(), r = p.remind || cleanRemind({ check: true, period: true }), can = sharing && R.supported(), by = r.by === 'off' ? (can ? 'push' : 'cal') : r.by, box = (n, t, h = '') => `<label class="tog"><input type="checkbox" name="${n}" ${r[n] ? 'checked' : ''}><span>${t}${h ? `<small>${h}</small>` : ''}</span></label>`, rad = (v, t, h, off) => `<label class="tog"><input type="radio" name="by" value="${v}" ${by === v ? 'checked' : ''} ${off ? 'disabled' : ''}><span>${t}<small>${h}</small></span></label>`;
+  const p = P(), r = p.remind || cleanRemind({ check: true, period: true }), can = sharing && R.supported(), by = r.by === 'off' ? (can ? 'push' : 'cal') : r.by, box = (n, t, h = '') => `<label class="tog"><input type="checkbox" switch name="${n}" ${r[n] ? 'checked' : ''}><span>${t}${h ? `<small>${h}</small>` : ''}</span></label>`, rad = (v, t, h, off) => `<label class="tog"><input type="radio" name="by" value="${v}" ${by === v ? 'checked' : ''} ${off ? 'disabled' : ''}><span>${t}<small>${h}</small></span></label>`;
   dialog('Reminders', `<form data-form="remind"><h3>Remind me with</h3>
   ${rad('push', 'Fern notifications', can ? 'Follow your predictions. The relay holds your phone’s notification address, the times and sealed messages it cannot read.' : iPhone ? 'On iPhone, first tap Share, then Add to Home Screen, and open Fern from there. That copy starts empty, so save a backup here and restore it there.' : 'This browser does not support them.', !can)}
   ${rad('cal', 'My phone calendar', 'Nothing goes to the relay. Anyone who can see your calendar can see the events, and dates do not move by themselves.')}${rad('off', 'Off', 'No reminders')}
@@ -510,7 +515,7 @@ function viewSettings() {
   ${f('name', 'Name', '', `<input maxlength="40" value="${esc(p.name)}">`)}${f('birthYear', 'Birth year', 'Adjusts typical ranges and checks', `<input type="number" inputmode="numeric" min="1950" max="2020" value="${esc(p.birthYear)}">`)}
   ${young(p) ? '' : f('goal', 'I want to', '', `<select>${opts(GOALS, p.goal)}</select>`)}${p.goal === 'conceive' ? f('tryingSince', 'Trying since', '', `<input type="date" max="${today()}" value="${esc(p.tryingSince)}">`) : ''}
   ${f('contraception', 'Contraception', '', `<select>${opts(CONTRA, p.contraception)}</select>`)}${f('typicalCycle', 'Usual cycle length, days', 'Optional. Your logs take over as they build up', `<input type="number" inputmode="numeric" min="15" max="90" value="${esc(p.typicalCycle)}">`)}
-  ${young(p) || p.goal === 'conceive' ? '' : `<label class="tog"><input type="checkbox" data-prof="showFertility" ${p.showFertility ? 'checked' : ''}><span>Show likely fertile days</span></label>`}
+  ${young(p) || p.goal === 'conceive' ? '' : `<label class="tog"><input type="checkbox" switch data-prof="showFertility" ${p.showFertility ? 'checked' : ''}><span>Show likely fertile days</span></label>`}
   ${young(p) || E.activePregnancy(p) ? '' : '<button class="btn wide" data-act="startpreg">I’m pregnant</button>'}<button class="btn wide" data-act="addprofile">Add a family member</button>${state.profiles.length > 1 ? `<button class="btn wide bad" data-act="delprofile">Delete ${esc(p.name)}’s profile</button>` : ''}<p class="small soft">Anyone who opens Fern on this device can see every profile.</p>`)}
   ${remindCard(p)}
   ${card('Look', `<label class="f">Colours<select data-theme-pick>${opts([['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match my phone']], theme())}</select></label>`)}
@@ -532,17 +537,18 @@ function fillPeriod(p, a, b) {
 }
 
 /* ---------- Render ---------- */
-const ICON = { today: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', calendar: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/>', insights: '<path d="M5 20V11M12 20V4M19 20v-6"/>', partner: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 20c0-6 10-6 10 0M13 15c3-2 8 0 8 5"/>', settings: '<path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="8.5" cy="17" r="2.3"/>' };
 const VIEWS = { today: viewToday, calendar: viewCalendar, insights: viewInsights, ...(sharing && { partner: viewPartner }), settings: viewSettings };
 function render(top) {
   const nav = $('#tabs'); nav.hidden = true; app.classList.toggle('anim', !!top);
   if (!unlocked) { app.innerHTML = `<h1>Fern is locked</h1><form data-form="unlock"><label class="f">Passcode<input name="pass" type="password" autocomplete="current-password" required></label><button class="btn pri wide">Unlock</button></form><button class="link bad" data-act="wipe">Forgot it? Delete everything and start again</button>`; return; }
   if (incoming) { app.innerHTML = incomingHTML(); return; }
-  if (viewing) { app.innerHTML = `<button class="link" data-act="endview">‹ Back</button>${viewing.preview ? '<p class="note">Preview. This is exactly what your partner would see.</p>' : ''}${partnerHTML(viewing.o)}`; scrollTo(0, 0); return; }
+  if (viewing) { app.innerHTML = `<button class="link" data-act="endview">${icon('left')}Back</button>${viewing.preview ? '<p class="note">Preview. This is exactly what your partner would see.</p>' : ''}${partnerHTML(viewing.o)}`; scrollTo(0, 0); return; }
   if (!state.profiles.length && !(sharing && state.partnerOnly)) { app.innerHTML = onboard(false); return; }
   if (!state.profiles.length) { const got = state.received || []; app.innerHTML = `<h1>Partner view</h1>${got.length ? '' : '<p>Open or paste the link your partner sent you.</p>'}${got.map((g, i) => `<button class="btn wide" data-act="viewgot" data-i="${i}">${esc(g.name)}</button>`).join('')}<label class="f">Paste a share link<input id="paste" autocomplete="off"></label><button class="btn pri wide" data-act="paste">Open link</button><button class="link" data-act="partneroff">Set up my own tracking</button>`; return; }
   const p = P(); app.innerHTML = (state.profiles.length > 1 && tab !== 'settings' ? `<p class="small soft">${esc(p.name)}’s profile. Change it in Settings.</p>` : '') + VIEWS[tab]();
-  nav.hidden = false; nav.innerHTML = Object.keys(VIEWS).map(k => `<button data-act="tab" data-tab="${k}" ${k === tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
+  // The bar stays put so the highlight can travel from tab to tab.
+  if (!nav.firstChild) nav.innerHTML = '<i></i>' + Object.keys(VIEWS).map(k => `<button data-act="tab" data-tab="${k}">${icon(k)}${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
+  nav.hidden = false; nav.querySelectorAll('button').forEach(b => { if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); M.glide(nav);
   if (top) scrollTo(0, 0);
 }
 function takeLink(text) { const id = L.linkId(text); if (!id) return false; const i = (state.received || []).findIndex(g => g.live.id === id); if (sheet.open) closeSheet(); if (i >= 0) { viewing = { o: state.received[i] }; incoming = null; refresh(); } else { incoming = id; viewing = null; } render(); return true; }
@@ -550,8 +556,8 @@ function readHash() { const h = location.hash; if (sharing && h.startsWith('#s='
 
 const pregForm = x => `<form data-form="preg"><label class="f">First day of last period<input name="lmp" type="date" required max="${today()}" value="${esc(x.lmp)}"></label><label class="f">Due date from a scan or doctor<small>Optional. More accurate than your last period</small><input name="due" type="date" value="${esc(x.due)}"></label><button class="btn pri wide">Save</button></form>`;
 const ACT = {
-  tab: b => { tab = b.dataset.tab; if (tab === 'partner') refresh(); viewing = null; editing = null; render(true); app.focus({ preventScroll: true }); }, log: b => openLog(b.dataset.date), close: () => closeSheet(),
-  month: b => { const [y, m] = month.split('-').map(Number); month = new Date(Date.UTC(y, m - 1 + +b.dataset.by, 1)).toISOString().slice(0, 7); render(); $(`[data-act=month][data-by="${b.dataset.by}"]`).focus(); },
+  tab: b => { if (tab === b.dataset.tab && !viewing && scrollY > 40) return scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); tab = b.dataset.tab; if (tab === 'partner') refresh(); viewing = null; editing = null; render(true); app.focus({ preventScroll: true }); }, log: b => openLog(b.dataset.date), close: () => closeSheet(),
+  month: b => { const [y, m] = month.split('-').map(Number); month = new Date(Date.UTC(y, m - 1 + +b.dataset.by, 1)).toISOString().slice(0, 7); render(); M.slide($('.cal') || $('.year'), +b.dataset.by); $(`[data-act=month][data-by="${b.dataset.by}"]`).focus(); },
   pweek: b => { const d = document.createElement('div'); d.innerHTML = weekCard(+b.dataset.w, +b.dataset.now); $('#week').replaceWith(d.firstChild); $(`#week [aria-label="${b.getAttribute('aria-label')}"]`).focus(); },
   symcheck: () => symList(), symtopic: b => symTopic(b.dataset.id),
   article: b => openArticle(b.dataset.id),
@@ -564,15 +570,15 @@ const ACT = {
   quiz: async b => { const { q, v, side } = b.dataset, y = scrollY; if (side === 'mine') (P().quiz ||= {})[q] = +v; else { const g = viewing.o; g.reply ||= await L.createReply(g.live); (g.mine ||= {})[q] = +v; } save(); render(); scrollTo(0, y); refresh(); },
   quizclear: b => { const y = scrollY; delete (b.dataset.side === 'mine' ? P().quiz : viewing.o.mine)[b.dataset.q]; save(); render(); scrollTo(0, y); },
   calview: b => { year = !!b.dataset.year; editing = null; render(true); $(`.seg [aria-pressed=true]`)?.focus(); }, gomonth: b => { month = b.dataset.m; year = false; render(true); },
-  bleedtoday: () => { setLog(today(), 'flow', 'bleed'); render(true); toast('Period logged for today.'); },
+  bleedtoday: () => { setLog(today(), 'flow', 'bleed'); M.buzz(); render(true); toast('Period logged for today.'); },
   // `editing` remembers each day's flow, so clearing a day by mistake and tapping it again brings it back.
   editdays: () => { editing = editing ? null : {}; render(); $('[data-act=editdays]').focus(); },
-  toggle: b => { const d = b.dataset.date, l = P().logs[d]; if (E.isBleed(l)) { editing[d] = l.flow; setLog(d, 'flow'); } else setLog(d, 'flow', editing[d] || 'bleed'); const y = scrollY; render(); scrollTo(0, y); $(`.cal [data-date="${d}"]`).focus({ preventScroll: true }); },
-  shift: b => { const n = E.toN(sheetDate) + +b.dataset.by; if (n <= E.toN(today())) openLog(E.toISO(n)); },
+  toggle: b => { const d = b.dataset.date, l = P().logs[d]; if (E.isBleed(l)) { editing[d] = l.flow; setLog(d, 'flow'); } else setLog(d, 'flow', editing[d] || 'bleed'); const y = scrollY; render(); scrollTo(0, y); const c = $(`.cal [data-date="${d}"]`); c.focus({ preventScroll: true }); M.pop(c); M.buzz(); },
+  shift: b => { const n = E.toN(sheetDate) + +b.dataset.by; if (n <= E.toN(today())) { openLog(E.toISO(n)); M.slide($('#sheet .sh'), +b.dataset.by); } },
   chip: b => { const { field, val, multi } = b.dataset, cur = P().logs[sheetDate]?.[field], on = multi ? cur?.includes(val) : cur === val;
     setLog(sheetDate, field, multi ? (on ? cur.filter(x => x !== val) : [...(cur || []), val]) : on ? undefined : val);
     if (field === 'flow' && E.activePregnancy(P())) return openLog(sheetDate);
-    if (!multi) sheet.querySelectorAll(`[data-field="${field}"]`).forEach(x => x.setAttribute('aria-pressed', false)); b.setAttribute('aria-pressed', !on); },
+    if (!multi) sheet.querySelectorAll(`[data-field="${field}"]`).forEach(x => x.setAttribute('aria-pressed', false)); b.setAttribute('aria-pressed', !on); M.buzz(); },
   addsym: () => { const v = $('#custom').value.trim(), p = P(); if (!v) return; const hit = [...SYMPTOMS, ...(p.custom || [])].find(x => x.toLowerCase() === v.toLowerCase()) || v; if (!SYMPTOMS.includes(hit) && !p.custom?.includes(hit)) (p.custom ||= []).push(hit); const cur = p.logs[sheetDate]?.symptoms || []; if (!cur.includes(hit)) setLog(sheetDate, 'symptoms', [...cur, hit]); openLog(sheetDate); },
   addperiod: () => dialog('Add a past period', `<form data-form="period"><label class="f">First day<input name="start" type="date" required max="${today()}"></label><label class="f">Last day<small>Leave blank if you are not sure</small><input name="end" type="date" max="${today()}"></label><button class="btn pri wide">Add period</button></form><p class="small soft">Adding your last 3 or more periods makes estimates much better.</p>`),
   startpreg: () => { const c = E.cycles(P()).current; dialog('Pregnancy', pregForm({ lmp: c ? E.toISO(c.start) : '' })); },
@@ -599,7 +605,9 @@ const ACT = {
 };
 document.addEventListener('click', async e => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) { try { await ACT[b.dataset.act](b); } catch (err) { console.error(err); toast('Something went wrong. Please try again.'); } } else if (e.target === sheet) closeSheet(); });
 // Clean up at once: the browser's own close event arrives late and could wipe a dialog opened straight after.
-function closeSheet() { document.activeElement?.blur?.(); if (sheet.open) sheet.close(); sheet.innerHTML = ''; if (unlocked && state) render(); }
+function closeSheet() { document.activeElement?.blur?.(); M.leave(sheet); if (sheet.open) sheet.close(); sheet.innerHTML = ''; if (unlocked && state) render(); }
+M.presses(); M.pull(sheet, closeSheet); addEventListener('resize', () => M.glide($('#tabs')));
+document.documentElement.classList.toggle('sw', 'switch' in HTMLInputElement.prototype);
 sheet.addEventListener('close', () => { if (!sheet.open && sheet.innerHTML) closeSheet(); });
 
 // Backups are untrusted input too: keep only known fields with sane values.
