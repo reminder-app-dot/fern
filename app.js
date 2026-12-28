@@ -586,7 +586,7 @@ function render(top) {
   const nav = $('#tabs'); nav.hidden = true; app.classList.toggle('anim', !!top);
   if (!unlocked) { app.innerHTML = `<h1>Fern is locked</h1><form data-form="unlock"><label class="f">Passcode<input name="pass" type="password" autocomplete="current-password" required></label><button class="btn pri wide">Unlock</button></form><button class="link bad" data-act="wipe">Forgot it? Delete everything and start again</button>`; return; }
   if (incoming) { app.innerHTML = incomingHTML(); return; }
-  if (viewing) { app.innerHTML = `<button class="link" data-act="endview">${icon('left')}Back</button>${viewing.preview ? '<p class="note">Preview. This is exactly what your partner would see.</p>' : ''}${partnerHTML(viewing.o)}`; scrollTo(0, 0); return; }
+  if (viewing) { app.innerHTML = `<button class="link" data-act="endview">${icon('left')}${viewing.preview || state.profiles.length ? 'Back' : 'Partner links'}</button>${viewing.preview ? '<p class="note">Preview. This is exactly what your partner would see.</p>' : ''}${partnerHTML(viewing.o)}`; scrollTo(0, 0); return; }
   if (!state.profiles.length && !(sharing && state.partnerOnly)) { app.innerHTML = onboard(false); return; }
   if (!state.profiles.length) { const got = state.received || []; app.innerHTML = `<h1>Partner view</h1>${got.length ? '' : '<p>Open or paste the link your partner sent you.</p>'}${got.map((g, i) => `<button class="btn wide" data-act="viewgot" data-i="${i}">${esc(g.name)}</button>`).join('')}<label class="f">Paste a share link<input id="paste" autocomplete="off"></label><button class="btn pri wide" data-act="paste">Open link</button><button class="link" data-act="partneroff">Set up my own tracking</button>`; return; }
   const p = P(); app.innerHTML = (state.profiles.length > 1 && tab !== 'settings' ? `<p class="small soft">${esc(p.name)}’s profile. Change it in Settings.</p>` : '') + VIEWS[tab]();
@@ -595,6 +595,8 @@ function render(top) {
   nav.hidden = false; nav.querySelectorAll('button').forEach(b => { if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); M.glide(nav);
   if (top) scrollTo(0, 0);
 }
+/** Someone who only follows a partner goes straight to that view. The newest link wins if there are several. */
+function openPartner() { const g = state.received?.at(-1); if (sharing && g && !viewing && !incoming && !state.profiles.some(p => Object.keys(p.logs).length)) viewing = { o: g }; }
 function takeLink(text) { const id = L.linkId(text); if (!id) return false; const i = (state.received || []).findIndex(g => g.live.id === id); if (sheet.open) closeSheet(); if (i >= 0) { viewing = { o: state.received[i] }; incoming = null; refresh(); } else { incoming = id; viewing = null; } render(); return true; }
 function readHash() { const h = location.hash; if (sharing && h.startsWith('#s=')) { history.replaceState(null, '', location.pathname); if (!takeLink(h)) toast('That link is incomplete. Ask for it again.'); } }
 
@@ -681,7 +683,7 @@ const FORM = {
     try { const raw = await L.pull(id, code); if (!raw) { b.textContent = 'Open'; return toast('This link is no longer shared. Ask them for a new one.'); } o = { ...cleanShare(raw), live: { id, code } }; }
     catch (e) { b.textContent = 'Open'; return toast(e.message === 'code' ? 'That code does not match this link.' : 'Could not connect. Check your internet and try again.'); }
     (state.received || []).filter(x => x.id === o.id).forEach(endReply); state.received = [...(state.received || []).filter(x => x.id !== o.id), o]; if (!state.profiles.length) state.partnerOnly = true; incoming = null; viewing = { o }; save(); render(); },
-  unlock: async (d, f) => { const b = f.querySelector('button'); b.textContent = 'Unlocking'; try { state = await S.unlock(lockedText, d.pass); unlocked = true; } catch { b.textContent = 'Unlock'; return toast('Wrong passcode.'); } render(); readHash(); sync(); refresh(); }, 
+  unlock: async (d, f) => { const b = f.querySelector('button'); b.textContent = 'Unlocking'; try { state = await S.unlock(lockedText, d.pass); unlocked = true; } catch { b.textContent = 'Unlock'; return toast('Wrong passcode.'); } openPartner(); render(); readHash(); sync(); refresh(); }, 
   lock: async d => { if (d.a !== d.b) return toast('The passcodes do not match.'); await S.setLock(d.a); await save(); closeSheet(); toast('Passcode is on.'); },
   backup: async d => { const salt = S.newSalt(), txt = JSON.stringify({ fern: 1, enc: await S.seal(state, await S.derive(d.pass, salt), salt) }), file = new File([txt], `fern-backup-${today()}.json`, { type: 'application/json' });
     if (!await giveFile(file)) return toast('Backup not saved.');
@@ -707,6 +709,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (S.isLocked() && Date.now() - hiddenAt > 60000) return location.reload();
   sync(); refresh(); swReg?.update().catch(() => {}); if (fresh) applyUpdate();
+  if (unlocked && viewing && !viewing.preview && !sheet.open) { const y = scrollY; render(); scrollTo(0, y); } // the day may have changed
   if (unlocked && !sheet.open && !incoming && !viewing && state.profiles.length && !['partner', 'settings'].includes(tab) && !$('form')) render();
 });
 
@@ -722,6 +725,7 @@ async function applyUpdate() {
   try { const r = await S.load(); if (r?.enc) lockedText = r.enc; else { state = r?.plain || { v: 1, profiles: [], received: [] }; unlocked = true; } }
   catch { app.innerHTML = '<h1>Fern cannot save here</h1><p>Your browser is blocking storage, which can happen in private browsing. Open Fern in a normal window.</p>'; return; }
   try { const i = sessionStorage.getItem('fern-open'), g = i !== null && state?.received?.[+i]; sessionStorage.removeItem('fern-open'); if (unlocked && g) viewing = { o: g }; } catch { /* storage blocked */ }
+  if (unlocked) openPartner();
   render(true); if (unlocked) { readHash(); sync(); refresh(); }
   // Ask the browser not to clear Fern's data. Partners need this too, or they would have to enter the code again.
   if (state?.profiles?.length || state?.received?.length || lockedText) navigator.storage?.persist?.().catch(() => {});
