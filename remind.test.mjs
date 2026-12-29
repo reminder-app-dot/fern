@@ -36,3 +36,20 @@ test('calendar file is valid and discreet', () => {
   assert.equal(n('BEGIN:VEVENT'), 23); assert.equal(n('BEGIN:VEVENT'), n('END:VEVENT')); assert.equal(n('INTERVAL=28'), 21); assert.ok(!/period may|take your/i.test(t)); assert.ok(t.split('\r\n').every(x => x.length <= 75)); assert.match(t, /DTSTART:20261125T200000\r\n/);
   assert.equal(R.ics(mk({ by: 'cal' }), true, now).split('BEGIN:VEVENT').length, 2); assert.equal(R.ics(mk({ by: 'cal' }, { contraception: 'hormonal' }), true, now), '');
 });
+const every = [0, 1, 2, 3, 4, 5, 6], own = (o = {}) => ({ id: 'o1', name: 'Take iron', time: '09:00', every: 0, until: '19:00', on: every, ...o }), quiet = { check: false, period: false };
+test('your own reminders go out at their times, on their days, with their name', () => {
+  assert.deepEqual(R.times(own({ every: 2 })), ['09:00', '11:00', '13:00', '15:00', '17:00', '19:00']); assert.deepEqual(R.times(own({ time: '22:30', every: 1, until: '23:59' })), ['22:30', '23:30']); assert.deepEqual(R.times(own()), ['09:00']);
+  const a = R.plan([mk({ ...quiet, own: [own({ on: [1, 4] })] })], now); assert.ok(a.length && a.every(x => [1, 4].includes(new Date(x[0]).getDay()) && new Date(x[0]).getHours() === 9 && x[1].startsWith('Take iron.')));
+  const b = R.plan([mk({ ...quiet, own: [own(), own({ id: 'o2', name: 'Take vitamin D' })] })], now); assert.equal(b[0][1], 'Take iron. Take vitamin D.');
+});
+test('many a day means fewer days ahead, never a silent stop part way through a day', () => {
+  const p = mk({ pill: true, own: [own({ name: 'Drink water', every: 1, until: '20:00' })] }), n = R.ahead([p], now), a = R.plan([p], now), days = [...new Set(a.map(x => iso(x[0])))];
+  assert.equal(R.busiest([p], now), 13); assert.equal(n, 11); assert.ok(a.length <= 150); assert.equal(days.length, n); assert.match(a.at(-1)[1], /Open Fern to keep/); assert.equal(iso(a.at(-1)[0]), days.at(-1)); assert.equal(new Date(a.at(-1)[0]).getHours(), 20);
+  assert.equal(R.ahead([mk({ pill: true })], now), 60);
+  const early = at('2026-11-25T07:00'), late = at('2026-11-25T21:00'); assert.equal(R.ahead([p], early), R.ahead([p], late));
+});
+test('own reminders in the calendar: weekly days, safe names, one at a time', () => {
+  const p = mk({ by: 'cal', own: [own({ on: [1, 3], name: 'Iron; vitamin C, zinc \\ é 💊💊💊💊💊💊' }), own({ id: 'o2', name: 'constructor', every: 6 })] }), t = R.ics(p, 'o1', now);
+  assert.equal(t.split('BEGIN:VEVENT').length, 2); assert.match(t, /RRULE:FREQ=WEEKLY;BYDAY=MO,WE\r\n/); assert.match(t, /DTSTART:20261125T090000/); assert.ok(t.replace(/\r\n /g, '').includes('SUMMARY:Iron\\; vitamin C\\, zinc \\\\ é 💊'));
+  assert.ok(t.split('\r\n').every(l => new TextEncoder().encode(l).length <= 75)); const all = R.ics(p, false, now); assert.equal(all.split('BEGIN:VEVENT').length, 6); assert.match(all, /SUMMARY:constructor/); assert.ok(!R.ics(p, true, now).includes('Iron'));
+});

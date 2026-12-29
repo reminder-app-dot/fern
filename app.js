@@ -503,22 +503,45 @@ const incomingHTML = () => `<h1>Someone shared their Fern with you</h1><p>Enter 
 const BEFORE = [['1', '1 day before'], ['2', '2 days before'], ['3', '3 days before'], ['5', '5 days before'], ['7', '7 days before']], PACKS = [['daily', 'Every day'], ['21', '21 days, then 7 off'], ['24', '24 days, then 4 off']];
 const iPhone = /iPhone|iPad/.test(navigator.userAgent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
 const clock = hm => new Date(`2000-01-01T${hm}`).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
-const cleanRemind = r => { const hm = (v, d) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : d; return r && typeof r === 'object' ? { by: ['push', 'cal'].includes(r.by) ? r.by : 'off', check: !!r.check, period: !!r.period, pill: !!r.pill, details: !!r.details, time: hm(r.time, '20:00'), pillTime: hm(r.pillTime, '08:00'), days: BEFORE.some(b => +b[0] === +r.days) ? +r.days : 2, pack: PACKS.some(x => x[0] === r.pack) ? r.pack : 'daily', ...(isDate(r.packStart) && { packStart: r.packStart }), ...(Number.isInteger(r.made) && { made: r.made }), ...(r.given === true && { given: true }) } : undefined; };
+const EVERY = [['0', 'Once a day'], ['1', 'Every hour'], ['2', 'Every 2 hours'], ['3', 'Every 3 hours'], ['4', 'Every 4 hours'], ['6', 'Every 6 hours']], WEEK = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']], OWN_MAX = 20, DAY_MAX = 14;
+const hm = (v, d) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : d;
+const cleanOwn = o => { const name = typeof o?.name === 'string' ? [...o.name.replace(/[\s\p{Cc}]+/gu, ' ').trim()].slice(0, 40).join('') : '', on = WEEK.map(w => w[0]).filter(d => Array.isArray(o?.on) && o.on.includes(d)); return name && on.length ? { id: /^[\w-]{1,40}$/.test(o.id) ? o.id : uid(), name, time: hm(o.time, '09:00'), every: EVERY.some(e => +e[0] === +o.every) ? +o.every : 0, until: hm(o.until, '19:00'), on } : null; };
+const cleanRemind = r => { return r && typeof r === 'object' ? { by: ['push', 'cal'].includes(r.by) ? r.by : 'off', check: !!r.check, period: !!r.period, pill: !!r.pill, details: !!r.details, time: hm(r.time, '20:00'), pillTime: hm(r.pillTime, '08:00'), days: BEFORE.some(b => +b[0] === +r.days) ? +r.days : 2, pack: PACKS.some(x => x[0] === r.pack) ? r.pack : 'daily', ...(isDate(r.packStart) && { packStart: r.packStart }), ...(Array.isArray(r.own) && r.own.length && { own: r.own.slice(0, OWN_MAX).map(cleanOwn).filter(Boolean) }), ...(Number.isInteger(r.made) && { made: r.made }), ...(r.given === true && { given: true }) } : undefined; };
+const ownWhen = o => { const t = R.times(o); return `${t.length > 1 ? `${EVERY.find(e => +e[0] === o.every)[1]}, ${clock(t[0])} to ${clock(t.at(-1))}` : clock(o.time)}${o.on.length > 6 ? '' : ', ' + WEEK.filter(w => o.on.includes(w[0])).map(w => w[1]).join(', ')}`; };
+/** How often Fern must be opened so notifications never run out. */
+const topUp = () => { const n = R.ahead(state.profiles); return n >= 45 ? 'once a month' : `every ${plural(Math.max(1, Math.floor(n / 2)), 'day')}`; };
 function remindCard(p) {
   const r = p.remind, on = r && r.by !== 'off', q = state.push, list = on ? [r.check && `Daily check-in, ${clock(r.time)}`, r.period && `Period, ${plural(r.days, 'day')} before, ${clock(r.time)}`, r.pill && `Pill or medicine, ${clock(r.pillTime)}`].filter(Boolean) : [];
-  const line = !on ? '' : r.by === 'cal' ? r.given ? 'From your phone calendar, once you have added them.' : '<strong>Not in your calendar yet.</strong> Add them with the button below.' : !q || q.err === 'perm' ? '<strong>Notifications are blocked on this device.</strong> Allow them for Fern in your phone settings, then set up reminders again.' : q.err === 'slow' ? '<strong>Not on yet.</strong> Your phone’s notification service did not answer. Fern will keep trying while it is open.' : q.err ? 'Waiting for a connection to update your reminders.' : !q.to ? 'Turning on notifications.' : 'Sent as Fern notifications. Open Fern at least once a month to keep them going.';
-  return card('Reminders', `${on ? `<ul class="plain">${list.map(x => `<li>${x}</li>`).join('')}</ul><p class="small soft" id="remindline">${line}</p>` : '<p>Get a nudge to log, take a pill or expect your period.</p>'}<button class="btn wide" data-act="remind">${on ? 'Change reminders' : 'Set up reminders'}</button>${on && r.by === 'cal' ? `<button class="btn wide" data-act="calfile">${r.given ? 'Add to calendar again' : 'Add to calendar'}</button>` : ''}${on && r.by === 'push' && q?.to && !q.err ? '<button class="btn wide" data-act="testpush">Send a test</button>' : ''}`);
+  const line = !on ? '' : r.by === 'cal' ? r.given ? 'From your phone calendar, once you have added them.' : '<strong>Not in your calendar yet.</strong> Add them with the button below.' : !q || q.err === 'perm' ? '<strong>Notifications are blocked on this device.</strong> Allow them for Fern in your phone settings, then set up reminders again.' : q.err === 'slow' ? '<strong>Not on yet.</strong> Your phone’s notification service did not answer. Fern will keep trying while it is open.' : q.err ? 'Waiting for a connection to update your reminders.' : !q.to ? 'Turning on notifications.' : `Sent as Fern notifications. Open Fern at least ${topUp()} to keep them going.`;
+  const own = r?.own || [];
+  return card('Reminders', `${on ? `${list.length ? `<ul class="plain">${list.map(x => `<li>${x}</li>`).join('')}</ul>` : ''}${own.length ? `<div class="own">${own.map(o => `<button class="btn wide" data-act="own" data-id="${o.id}"><span><strong>${esc(o.name)}</strong><small>${ownWhen(o)}</small></span>${icon('right')}</button>`).join('')}</div>` : ''}<p class="small soft" id="remindline">${line}</p>` : `<p>Get a nudge to log, take a pill, drink water or expect your period.</p>${own.length ? '<p class="small soft">Your own reminders are saved, but off.</p>' : ''}`}<button class="btn wide" data-act="own">Add your own reminder</button><button class="btn wide" data-act="remind">${on ? 'Change reminders' : 'Set up reminders'}</button>${on && r.by === 'cal' ? `<button class="btn wide" data-act="calfile">${r.given ? 'Add to calendar again' : 'Add to calendar'}</button>` : ''}${on && r.by === 'push' && q?.to && !q.err ? '<button class="btn wide" data-act="testpush">Send a test</button>' : ''}`);
+}
+const byChoice = (by, can, off) => { const rad = (v, t, h, no) => `<label class="tog"><input type="radio" name="by" value="${v}" ${by === v ? 'checked' : ''} ${no ? 'disabled' : ''}><span>${t}<small>${h}</small></span></label>`;
+  return `<h3>Remind me with</h3>
+  ${rad('push', 'Fern notifications', can ? 'Follow your predictions. The relay holds your phone’s notification address, the times and sealed messages it cannot read.' : iPhone ? 'On iPhone, first tap Share, then Add to Home Screen, and open Fern from there. That copy starts empty, so save a backup here and restore it there.' : 'This browser does not support them.', !can)}
+  ${rad('cal', 'My phone calendar', 'Nothing goes to the relay. Anyone who can see your calendar can see the events, and dates do not move by themselves.')}${off ? rad('off', 'Off', 'No reminders') : ''}`; };
+const canPush = () => sharing && R.supported(), byNow = r => !r || r.by === 'off' ? (canPush() ? 'push' : 'cal') : r.by;
+const IDEAS = [['Drink water', 2], ['Take iron', 0], ['Take folic acid', 0], ['Take vitamin D', 0], ['Take magnesium', 0]];
+function openOwn(id) {
+  const r = P().remind, o = r?.own?.find(x => x.id === id); if (!o && r?.own?.length >= OWN_MAX) return toast(`You can have up to ${OWN_MAX} of your own reminders.`);
+  const v = o || { name: '', time: '09:00', every: 0, until: '19:00', on: WEEK.map(w => w[0]) };
+  dialog(o ? 'Edit reminder' : 'Your own reminder', `<form data-form="own" data-id="${o ? o.id : ''}">${o ? '' : `<div class="chips ideas">${IDEAS.map(([n, e]) => `<button type="button" class="chip" data-act="idea" data-n="${n}" data-e="${e}">${n}</button>`).join('')}</div>`}
+  <label class="f">Remind me to<small>Shown on your screen exactly as you type it</small><input name="name" maxlength="40" required autocomplete="off" placeholder="For example, Take iron" value="${esc(v.name)}"></label>
+  <label class="f">How often<select name="every">${opts(EVERY, String(v.every))}</select></label>
+  <div class="two"><label class="f">Time<input name="time" type="time" required value="${v.time}"></label><label class="f uf">Until<input name="until" type="time" required value="${v.until}"></label></div>
+  <fieldset class="days"><legend>Days</legend>${WEEK.map(([d, t]) => `<label><input type="checkbox" name="d${d}" ${v.on.includes(d) ? 'checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>
+  ${r && r.by !== 'off' ? '' : byChoice(byNow(r), canPush())}
+  <p class="small soft">For supplements and medicine, follow the label or what your doctor or pharmacist told you. Notifications can be late, so set a phone alarm for anything that must be on time.</p>
+  <button class="btn pri wide">Save</button>${o ? '<button type="button" class="btn wide" data-act="ownoff">Delete reminder</button>' : ''}</form>`);
 }
 function openRemind() {
-  const p = P(), r = p.remind || cleanRemind({ check: true, period: true }), can = sharing && R.supported(), by = r.by === 'off' ? (can ? 'push' : 'cal') : r.by, box = (n, t, h = '') => `<label class="tog"><input type="checkbox" switch name="${n}" ${r[n] ? 'checked' : ''}><span>${t}${h ? `<small>${h}</small>` : ''}</span></label>`, rad = (v, t, h, off) => `<label class="tog"><input type="radio" name="by" value="${v}" ${by === v ? 'checked' : ''} ${off ? 'disabled' : ''}><span>${t}<small>${h}</small></span></label>`;
-  dialog('Reminders', `<form data-form="remind"><h3>Remind me with</h3>
-  ${rad('push', 'Fern notifications', can ? 'Follow your predictions. The relay holds your phone’s notification address, the times and sealed messages it cannot read.' : iPhone ? 'On iPhone, first tap Share, then Add to Home Screen, and open Fern from there. That copy starts empty, so save a backup here and restore it there.' : 'This browser does not support them.', !can)}
-  ${rad('cal', 'My phone calendar', 'Nothing goes to the relay. Anyone who can see your calendar can see the events, and dates do not move by themselves.')}${rad('off', 'Off', 'No reminders')}
+  const p = P(), r = p.remind || cleanRemind({ check: true, period: true }), by = byNow(r), box = (n, t, h = '') => `<label class="tog"><input type="checkbox" switch name="${n}" ${r[n] ? 'checked' : ''}><span>${t}${h ? `<small>${h}</small>` : ''}</span></label>`;
+  dialog('Reminders', `<form data-form="remind">${byChoice(by, canPush(), true)}
   <div class="rf"><h3>What for</h3>${box('check', 'Daily check-in')}${box('period', 'Period coming up')}<label class="f">Time<input name="time" type="time" required value="${r.time}"></label><label class="f">Period reminder<select name="days">${opts(BEFORE, String(r.days))}</select></label>
   <p class="small soft">With both on, the period reminder takes the place of that day’s check-in, so its timing gives nothing away.</p>
   ${box('pill', 'Pill or medicine')}<div class="pf"><label class="f">Pill time<input name="pillTime" type="time" required value="${r.pillTime}"></label><label class="f">Pill days<select name="pack">${opts(PACKS, r.pack)}</select></label><label class="f">First day of your current pack<small>Only needed if you have days off</small><input name="packStart" type="date" max="${today()}" value="${esc(r.packStart)}"></label>
   <p class="small soft">Notifications can be several minutes late or fail to arrive. For a pill that must be on time, set a phone alarm too.</p></div>
-  <h3>Wording</h3>${box('details', 'Say what the reminder is for', 'Off: “Time to check in with Fern.” On: anyone who sees your screen can read it.')}</div>
+  <h3>Wording</h3>${box('details', 'Say what the reminder is for', 'Off: “Time to check in with Fern.” On: anyone who sees your screen can read it. Your own reminders always show the name you gave them.')}</div>
   <button class="btn pri wide">Save</button></form>`);
 }
 /** Keeps the relay's copy of this phone's reminders up to date. Returns true if anything changed. */
@@ -530,6 +553,12 @@ async function syncPush() {
   if ((was !== q.err || sent) && tab === 'settings' && !sheet.open && !viewing && !$('form')) { const y = scrollY; render(); scrollTo(0, y); }
   return sent || was !== q.err;
 }
+/** Saves reminders and turns on whichever way of sending them was chosen. */
+async function startRemind(p, r, only, edited) {
+    if (r.by === 'push') { const most = R.busiest(state.profiles.map(x => x === p ? { ...p, remind: r } : x)); if (most > DAY_MAX) return toast(`That makes ${most} notifications a day. Fern can send up to ${DAY_MAX}.`); if (await Notification.requestPermission() !== 'granted') return toast('Notifications are blocked. Allow them for Fern in your phone settings.'); state.push ||= await R.create(); }
+    p.remind = r; await save(); closeSheet(); if (r.by === 'cal') { sync(); if (await makeCalendar(p, only) && only && edited) toast(`${iPhone ? 'Tap Allow, then Add All. ' : ''}If you then see two in your calendar, delete the old one.`); return; } // file first: iPhone only opens the share sheet right after a tap
+    if (r.by === 'push') toast('Turning on notifications.'); await sync(); if (tab === 'settings' && !sheet.open) render(); toast(r.by === 'off' ? 'Reminders are off.' : state.push?.err === 'perm' ? 'This device did not allow notifications.' : state.push?.err === 'slow' ? 'Saved, but notifications are not on yet.' : state.push?.err ? 'Saved. Reminders start once you are online.' : 'Reminders are on.');
+}
 function endPush() { const q = state.push; if (q) { (state.stops ||= []).push({ id: q.id, token: q.token, kind: 'r' }); delete state.push; } }
 async function giveFile(file) {
   if (iPhone && file.type === 'text/calendar') { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); return true; } // opened, not shared: only this gives iPhone's own Add to Calendar screen
@@ -539,7 +568,7 @@ async function giveFile(file) {
 async function makeCalendar(p, only) {
   const text = R.ics(p, only); if (!text) return toast('There is no date to add yet.');
   if (!await giveFile(new File([text], 'fern-reminders.ics', { type: 'text/calendar' }))) { render(); return toast('Calendar file not saved.'); }
-  const n = p.remind.period ? R.periodDay(p) : null; if (n !== null) p.remind.made = n; else delete p.remind.made; p.remind.given = true; save(); render(); toast(iPhone ? 'Tap Allow, then Add All.' : 'Open the file to add it to your calendar.');
+  const n = p.remind.period ? R.periodDay(p) : null; if (typeof only === 'string') { /* the period date was not in this file */ } else if (n !== null) p.remind.made = n; else delete p.remind.made; p.remind.given = true; save(); render(); toast(iPhone ? 'Tap Allow, then Add All.' : 'Open the file to add it to your calendar.'); return true;
 }
 /** A calendar cannot follow the prediction, so ask for a new date when it has moved. */
 function calendarNudge(p) {
@@ -607,7 +636,8 @@ const ACT = {
   pweek: b => { const d = document.createElement('div'); d.innerHTML = weekCard(+b.dataset.w, +b.dataset.now); $('#week').replaceWith(d.firstChild); $(`#week [aria-label="${b.getAttribute('aria-label')}"]`).focus(); },
   symcheck: () => symList(), symtopic: b => symTopic(b.dataset.id),
   article: b => openArticle(b.dataset.id),
-  remind: () => openRemind(), recal: () => makeCalendar(P(), true), calfile: () => makeCalendar(P()),
+  remind: () => openRemind(), own: b => openOwn(b.dataset.id), idea: b => { const f = b.form; f.elements.name.value = b.dataset.n; f.elements.every.value = b.dataset.e; }, ownoff: async b => { const p = P(), r = p.remind; r.own = r.own.filter(o => o.id !== b.form.dataset.id); if (!r.own.length) { delete r.own; if (!r.check && !r.period && !r.pill) r.by = 'off'; } const cal = r.by === 'cal' || r.given; await save(); closeSheet(); render(); toast(cal ? 'Deleted here. Delete it from your calendar too.' : 'Reminder deleted.'); await sync(); },
+  recal: () => makeCalendar(P(), true), calfile: () => makeCalendar(P()),
   pill: () => { const y = scrollY; setLog(today(), 'pill', P().logs[today()]?.pill === 'taken' ? undefined : 'taken'); render(); scrollTo(0, y); },
   testpush: async b => { const q = state.push; b.disabled = true; b.textContent = 'Sending'; let ok = false;
     try { const to = await R.address(q), at = Math.floor(Date.now() / 1000) * 1000; if (to) { const s = await L.schedule(q, await R.seal(q, to, [[at, 'This is a test. Reminders are working.'], ...R.plan(state.profiles)])); q.last = R.plan(state.profiles); q.to = to.endpoint; ok = s[at] >= 200 && s[at] < 300; save(); } } catch { /* reported below */ }
@@ -669,11 +699,13 @@ function cleanState(o) {
   return { v: 1, profiles, active: profiles.some(p => p.id === o.active) ? o.active : profiles[0]?.id, partnerOnly: !!o.partnerOnly, received: (Array.isArray(o.received) ? o.received : []).flatMap(r => { try { return /^[\w-]{22}$/.test(r.live?.id) && /^[A-Z0-9-]{14}$/.test(r.live?.code) ? [{ ...cleanShare(r), live: { id: r.live.id, code: r.live.code }, ...(live({ ...r.reply }) && r.mine && { mine: cleanQuiz(r.mine), reply: live(r.reply) }) }] : []; } catch { return []; } }) };
 }
 const FORM = {
-  remind: async d => { const p = P(), r = cleanRemind({ ...d, check: 'check' in d, period: 'period' in d, pill: 'pill' in d, details: 'details' in d });
-    if (r.by !== 'off' && !r.check && !r.period && !r.pill) return toast('Choose at least one reminder.'); if (r.by !== 'off' && r.pill && r.pack !== 'daily' && !r.packStart) return toast('Add the first day of your current pack.');
-    if (r.by === 'push') { if (await Notification.requestPermission() !== 'granted') return toast('Notifications are blocked. Allow them for Fern in your phone settings.'); state.push ||= await R.create(); }
-    p.remind = r; await save(); closeSheet(); if (r.by === 'cal') { sync(); return makeCalendar(p); } // file first: iPhone only opens the share sheet right after a tap
-    if (r.by === 'push') toast('Turning on notifications.'); await sync(); if (tab === 'settings' && !sheet.open) render(); toast(r.by === 'off' ? 'Reminders are off.' : state.push?.err === 'perm' ? 'This device did not allow notifications.' : state.push?.err === 'slow' ? 'Saved, but notifications are not on yet.' : state.push?.err ? 'Saved. Reminders start once you are online.' : 'Reminders are on.'); },
+  remind: async d => { const p = P(), r = cleanRemind({ ...d, own: p.remind?.own, check: 'check' in d, period: 'period' in d, pill: 'pill' in d, details: 'details' in d });
+    if (r.by !== 'off' && !r.check && !r.period && !r.pill && !r.own?.length) return toast('Choose at least one reminder.'); if (r.by !== 'off' && r.pill && r.pack !== 'daily' && !r.packStart) return toast('Add the first day of your current pack.');
+    return startRemind(p, r); },
+  own: async (d, f) => { const p = P(), was = p.remind, id = f.dataset.id, o = cleanOwn({ ...d, id: id || uid(), on: WEEK.map(w => w[0]).filter(x => 'd' + x in d) });
+    if (!d.name.trim()) return toast('Give the reminder a name.'); if (!o) return toast('Choose at least one day.'); if (o.every && o.until <= o.time) return toast('Choose an “Until” time later than the first time.');
+    const own = was?.own || [], r = { ...(was || cleanRemind({})), ...(d.by && { by: d.by, check: false, period: false, pill: false }), /* turning reminders on here must not bring back others that were off */ own: id ? own.map(x => x.id === id ? o : x) : [...own, o] };
+    return startRemind(p, r, r.by === 'cal' && was?.by === 'cal' && was.given ? o.id : undefined, !!id); },
   new: d => { const p = { id: uid(), name: d.name.trim() || 'Me', goal: d.goal, contraception: d.contraception, logs: {}, pregnancies: [], share: { next: true, phase: true } }; if (d.birthYear) p.birthYear = +d.birthYear; if (d.typicalCycle) p.typicalCycle = +d.typicalCycle; if (young(p)) p.goal = 'track';
     if (d.end && !d.start) return toast('Add the first day of that period too.'); if (d.start) { const bad = fillPeriod(p, d.start, d.end); if (bad) return toast(bad); }
     state.profiles.push(p); state.active = p.id; tab = 'today'; save(); navigator.storage?.persist?.(); render(true); },
