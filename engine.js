@@ -210,16 +210,17 @@ export function trackRecord(p, last = 6) {
 export const openGap = p => paused(p) || activePregnancy(p) ? null : cycles(p).done.findLast(c => c.gap) || null;
 
 /** A symptom or mood logged near this cycle day in at least half of the last six cycles, and at least twice (our choice). */
-export function pattern(p, cd) {
+export const pattern = (p, cd) => patterns(p, () => [cd - 2, cd + 1])[0] || null;
+/** Every such symptom or mood, most frequent first. `span` gives the first and last day to look at in a cycle, counted from 0. */
+export function patterns(p, span) {
   const cs = cycles(p).done.filter(c => c.usable).slice(-6), n = new Map();
-  if (cs.length < 2) return null;
+  if (cs.length < 2) return [];
   for (const c of cs) {
-    const seen = new Set();
-    for (let d = Math.max(0, cd - 2); d <= cd + 1 && d < c.len; d++) { const l = p.logs[toISO(c.start + d)]; for (const s of [...(l?.symptoms || []), ...(l?.mood || [])]) seen.add(s); }
+    const seen = new Set(), [lo, hi] = span(c);
+    for (let d = Math.max(0, lo); d <= hi && d < c.len; d++) { const l = p.logs[toISO(c.start + d)]; for (const s of [...(l?.symptoms || []), ...(l?.mood || [])]) seen.add(s); }
     for (const s of seen) n.set(s, (n.get(s) || 0) + 1);
   }
-  const top = [...n].sort((a, b) => b[1] - a[1])[0];
-  return top && top[1] >= 2 && top[1] >= cs.length / 2 ? { name: top[0], hits: top[1], of: cs.length } : null;
+  return [...n].sort((a, b) => b[1] - a[1]).filter(x => x[1] >= 2 && x[1] >= cs.length / 2).map(([name, hits]) => ({ name, hits, of: cs.length }));
 }
 
 /** Prompts to see a doctor, using healthdirect's thresholds and FIGO's variation limits. */

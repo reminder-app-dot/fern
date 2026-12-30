@@ -2,6 +2,7 @@
 // a sealed message, and cannot read it or write one of its own.
 import * as E from './engine.js';
 import * as S from './store.js';
+import { feelings } from './feel.js';
 const te = new TextEncoder(), DAYS = 60, MAX = 150, KEEP = 10 * 6e4;
 const rnd = n => crypto.getRandomValues(new Uint8Array(n)), cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
 const local = (n, hm) => { const [y, m, d] = E.toISO(n).split('-').map(Number), [h, i] = hm.split(':').map(Number); return new Date(y, m - 1, d, h, i).getTime(); };
@@ -12,12 +13,14 @@ export const pillDay = (r, n) => r.pack === 'daily' || !r.packStart || (((n - E.
 export const times = o => { const m = t => +t.slice(0, 2) * 60 + +t.slice(3), a = []; for (let t = m(o.time); a.length < 24; t += o.every * 60) { a.push(`${String(t / 60 | 0).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`); if (!o.every || t + o.every * 60 > m(o.until)) break; } return a; };
 const ownDay = (o, n) => o.on.includes(new Date(n * 864e5).getUTCDay()), sentence = t => /[.!?]$/.test(t) ? t : t + '.';
 /** Times that need a notification on one day, counting ones already past or ticked off, so the count is steady. */
-const slots = (profiles, n) => { const s = new Set(); for (const { remind: r } of profiles) if (r?.by === 'push') { if (r.check || r.period) s.add(r.time); if (r.pill && pillDay(r, n)) s.add(r.pillTime); for (const o of r.own || []) if (ownDay(o, n)) times(o).forEach(t => s.add(t)); } return s.size; };
+const slots = (profiles, n) => { const s = new Set(); for (const { remind: r } of profiles) if (r?.by === 'push') { if (r.check || r.period) s.add(r.time); if (r.pill && pillDay(r, n)) s.add(r.pillTime); if (r.feel) s.add(r.feelTime); for (const o of r.own || []) if (ownDay(o, n)) times(o).forEach(t => s.add(t)); } return s.size; };
 /** The relay holds a limited number of messages, so many a day means fewer days ahead. */
 export function ahead(profiles, now = Date.now()) { const t0 = E.toN(E.todayISO(new Date(now))); let n = 0, sum = 0; while (n < DAYS && (sum += slots(profiles, t0 + n)) <= MAX) n++; return n; }
 export const busiest = (profiles, now = Date.now()) => { const t0 = E.toN(E.todayISO(new Date(now))); return Math.max(...Array.from({ length: 28 }, (_, i) => slots(profiles, t0 + i))); };
 const due = (p, now) => { const f = E.activePregnancy(p) ? null : E.forecast(p, E.todayISO(new Date(now))); return f && !f.overdue ? f.next.mid : null; };
 export const periodDay = (p, now = Date.now()) => { const n = due(p, now); return n === null ? null : n - p.remind.days; };
+/** The next day with a "how you might feel" message, or null. */
+export const nextFeel = (p, now = Date.now()) => [...feelings(p, E.todayISO(new Date(now))).keys()].sort((a, b) => a - b).find(n => local(n, p.remind.feelTime) > now) ?? null;
 const WORDS = {
   check: ['Time to check in with Fern.', 'How are you today? Log it in Fern.'],
   pill: ['Your daily reminder.', 'Time to take your pill or medicine.'],
@@ -28,10 +31,11 @@ const words = (k, r) => { const w = WORDS[k][r.details ? 1 : 0]; return typeof w
 /** Every notification for the next 60 days, or fewer if there are many a day, as [time, text]. A period alert replaces that day's check-in, so its time gives nothing away. */
 export function plan(profiles, now = Date.now()) {
   const m = new Map(), t0 = E.toN(E.todayISO(new Date(now))), len = ahead(profiles, now), last = Math.min(7, Math.ceil(len / 3)), add = (n, hm, text) => { const at = local(n, hm); if (at <= now) return; const s = m.get(at) || new Set(); s.add(n >= t0 + len - last ? `${text} Open Fern to keep reminders going.` : text); m.set(at, s); };
-  for (const p of profiles) { const r = p.remind; if (r?.by !== 'push') continue; const pd = r.period ? periodDay(p, now) : null;
+  for (const p of profiles) { const r = p.remind; if (r?.by !== 'push') continue; const pd = r.period ? periodDay(p, now) : null, fl = r.feel ? feelings(p, E.toISO(t0)) : null;
     for (let n = t0; n < t0 + len; n++) {
       if (n === pd) add(n, r.time, words('period', r)); else if (r.check) add(n, r.time, words('check', r));
       if (r.pill && pillDay(r, n) && !p.logs[E.toISO(n)]?.pill) add(n, r.pillTime, words('pill', r));
+      if (fl?.has(n)) add(n, r.feelTime, fl.get(n));
       for (const o of r.own || []) if (ownDay(o, n)) times(o).forEach(t => add(n, t, sentence(o.name)));
     } }
   return [...m].sort((a, b) => a[0] - b[0]).slice(0, MAX).map(([at, s]) => [at, [...s].join(' ')]);
